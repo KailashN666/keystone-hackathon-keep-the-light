@@ -3,8 +3,9 @@ import { createEmberMaterial } from './particles.js';
 
 const FREE = 0, RESTING = 1, PULLED = 2;
 
-// Embers left on the ground by the dead. They rest and pulse; within the pull radius they fly to
-// the player, leaving a short trail, and are counted: embers are the experience of a run.
+// Embers left on the ground by the dead. They rest and pulse; within the pull radius of the light
+// they fly to the player, leaving a short trail, and are counted: embers are the experience of a
+// run. The pull reaches a little past the light itself, so whatever dies in it feeds the player.
 export class Pickups {
   constructor(scene, cfg) {
     this.cfg = cfg;
@@ -45,19 +46,25 @@ export class Pickups {
     this.phase[i] = Math.random() * 6.283;
   }
 
-  // onCollect() once per ember that arrives; onTrail(x, y, z) along the flight of each.
-  step(dt, time, playerPos, onCollect, onTrail) {
+  // lightPos is the centre of the lantern's light and pull the distance from it within which an
+  // ember takes flight. onCollect() once per ember that arrives; onTrail(x, y, z) along the
+  // flight of each.
+  step(dt, time, playerPos, lightPos, pull, onCollect, onTrail) {
     const cfg = this.cfg;
     const { x, z, state, pos, data, phase } = this;
     const px = playerPos.x, pz = playerPos.z;
-    const pull = cfg.emberPullRadius, speed = cfg.emberPullSpeed * dt, collect = cfg.emberCollectRadius;
+    const lx = lightPos.x, lz = lightPos.z, pull2 = pull * pull;
+    const speed = cfg.emberPullSpeed * dt, collect = cfg.emberCollectRadius;
     const trailChance = speed / 0.22; // about one spark every 22 cm flown, whatever the time scale
     for (let i = 0; i < this.capacity; i++) {
       if (state[i] === FREE) continue;
       const k = i * 3;
       const dx = px - x[i], dz = pz - z[i];
       const d = Math.sqrt(dx * dx + dz * dz) + 1e-6;
-      if (state[i] === RESTING && d < pull) state[i] = PULLED;
+      if (state[i] === RESTING) {
+        const ex = lx - x[i], ez = lz - z[i];
+        if (ex * ex + ez * ez < pull2) state[i] = PULLED;
+      }
       if (state[i] === PULLED) {
         if (d <= Math.max(speed, collect)) {
           // freed before the count goes up: an ember is collected once

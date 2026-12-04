@@ -9,19 +9,33 @@ const _q = new Quaternion();
 const _p = new Vector3();
 const _s = new Vector3(1, 1, 1);
 const _c = new Color();
+const _v = new Vector3();
 
-// Things lying on the veld that are touched to use: cans of oil (a small dark can with an amber
-// glint) and the timed powers (a glint in the power's own colour). Each is in the world once:
-// its slot is freed before its effect fires, so a frame of overlap cannot collect it twice.
+// True when something lying at x, z is on screen, clear of the edges and of the top bar.
+function inView(x, z, camera) {
+  _v.set(x, 0.4, z).applyMatrix4(camera.matrixWorldInverse);
+  if (_v.z > -0.5) return false; // behind the camera
+  _v.applyMatrix4(camera.projectionMatrix);
+  return Math.abs(_v.x) < 0.86 && _v.y > -0.8 && _v.y < 0.8;
+}
+
+// Things lying on the veld that are touched to use: cans of oil (a small dark can under an amber
+// glint and a small flame) and the timed powers (a glint in the power's own colour). They lie
+// close enough to be seen: the camera shows about ten metres around the figure. Each is in the
+// world once: its slot is freed before its effect fires, so a frame of overlap cannot collect it
+// twice.
 export class Items {
   constructor(scene, cfg) {
     this.cfg = cfg;
+    this.capacity = CAP;
     this.type = new Int8Array(CAP).fill(-1);
     this.x = new Float32Array(CAP);
     this.z = new Float32Array(CAP);
     this.phase = new Float32Array(CAP);
     this.rgb = new Float32Array(15); // a linear colour per type
     this.onTake = null; // (type, x, z)
+    this.onFirstCan = null; // () the first can of a run has been put down
+    this.firstCan = true;
     this.dirty = true;
     this.oilAt = 0;
     this.powerAt = 0;
@@ -60,6 +74,7 @@ export class Items {
     this.type.fill(-1);
     this.oilAt = this.cfg.oilCanFrom;
     this.powerAt = this.cfg.powerFrom;
+    this.firstCan = true;
     this.dirty = true;
   }
 
@@ -70,40 +85,64 @@ export class Items {
     return n;
   }
 
-  // Puts one down between the two distances from the player and outside the light. Cans are
-  // biased away from the direction of travel: the oil is mostly behind you.
-  place(type, player, minR) {
+  // Puts one down between its two distances from the player, outside the light (minR is the
+  // light's radius) and, for a can, away from every lit beacon. Cans are biased away from the
+  // direction of travel: the oil is mostly behind you. With mustSee the place is also on screen
+  // wherever the player is looking: the first can of a run is found, not hunted for. Returns
+  // false when no such place turned up in a couple of dozen tries.
+  place(type, player, minR, camera, beacons, mustSee) {
     const cfg = this.cfg;
     let slot = -1;
     for (let i = 0; i < CAP; i++) if (this.type[i] < 0) { slot = i; break; }
     if (slot < 0) return false;
-    let a = Math.random() * 6.283;
+    const oil = type === OIL;
+    const lo = Math.max(oil ? cfg.itemMinDist : cfg.powerMinDist, minR + 2);
+    const hi = Math.max(lo, oil ? cfg.itemMaxDist : cfg.powerMaxDist);
+    const gap2 = oil && beacons ? cfg.oilCanBeaconGap * cfg.oilCanBeaconGap : 0;
     const speed = Math.sqrt(player.vx * player.vx + player.vz * player.vz);
-    if (type === OIL && speed > 1 && Math.random() < 0.7) {
-      a = Math.atan2(-player.vz, -player.vx) + (Math.random() * 2 - 1) * 1.57;
+    const see = mustSee && camera;
+    for (let k = 0; k < 24; k++) {
+      let a = Math.random() * 6.283;
+      if (oil && !see && speed > 1 && Math.random() < 0.7) {
+        a = Math.atan2(-player.vz, -player.vx) + (Math.random() * 2 - 1) * 1.57;
+      }
+      // one that must be seen is tried in the nearer part of its ring first: more of that is on screen
+      const r = lo + Math.random() * (see && k < 20 ? Math.min(hi - lo, 3) : hi - lo);
+      const x = player.pos.x + Math.cos(a) * r, z = player.pos.z + Math.sin(a) * r;
+      if (gap2 > 0 && beacons.litWithin(x, z, gap2)) continue;
+      if (see && k < 20 && !inView(x, z, camera)) continue; // after twenty tries anywhere will do
+      this.type[slot] = type;
+      this.x[slot] = x;
+      this.z[slot] = z;
+      this.phase[slot] = Math.random() * 6.283;
+      this.dirty = true;
+      return true;
     }
-    const lo = Math.max(cfg.itemMinDist, minR + 2);
-    const r = lo + Math.random() * Math.max(0, cfg.itemMaxDist - lo);
-    this.type[slot] = type;
-    this.x[slot] = player.pos.x + Math.cos(a) * r;
-    this.z[slot] = player.pos.z + Math.sin(a) * r;
-    this.phase[slot] = Math.random() * 6.283;
-    this.dirty = true;
-    return true;
+    return false;
   }
 
   // One fixed step: the two spawn clocks, then touch and distance for everything lying about.
-  step(dt, elapsed, player, lightRadius) {
+  // A can that found no place (lit beacons all around) is tried again a second later.
+  step(dt, elapsed, player, lightRadius, camera, beacons) {
     const cfg = this.cfg;
     if (cfg.oil > 0 && elapsed >= this.oilAt) {
-      this.oilAt += cfg.oilCanEvery;
-      if (this.countOf(true) < cfg.oilCanMax) this.place(OIL, player, lightRadius);
+      if (this.countOf(true) >= cfg.oilCanMax) {
+        this.oilAt += cfg.oilCanEvery;
+      } else if (this.place(OIL, player, lightRadius, camera, beacons, this.firstCan)) {
+        this.oilAt += cfg.oilCanEvery;
+        if (this.firstCan) {
+          this.firstCan = false;
+          if (this.onFirstCan) this.onFirstCan();
+        }
+      } else {
+        this.oilAt = elapsed + 1;
+      }
     }
     if (cfg.powers > 0 && elapsed >= this.powerAt) {
       this.powerAt += cfg.powerEvery;
       if (this.countOf(false) < cfg.powerMax) {
         const kinds = cfg.willowisp > 0 ? 4 : 3;
-        this.place(WILDFIRE + Math.floor(Math.random() * kinds), player, lightRadius);
+        this.place(WILDFIRE + Math.floor(Math.random() * kinds), player, lightRadius, camera, null, false);
       }
     }
     const px = player.pos.x, pz = player.pos.z;
@@ -144,11 +183,14 @@ export class Items {
       const pulse = 0.75 + 0.25 * Math.sin(time * 4 + this.phase[i]);
       const j = t * 3;
       if (t === OIL) {
-        glints.add(this.x[i], 0.55, this.z[i], 0.7, rgb[j] * 1.5, rgb[j + 1] * 1.5, rgb[j + 2] * 1.5, pulse);
+        // a can reads at a glance: a bright amber glint in a wide soft halo, a small flame over it
+        glints.add(this.x[i], 0.45, this.z[i], 1.5, rgb[j] * 2.2, rgb[j + 1] * 2.2, rgb[j + 2] * 2.2, pulse);
+        glints.add(this.x[i], 0.45, this.z[i], 4.6, rgb[j], rgb[j + 1], rgb[j + 2], 0.3 * pulse);
+        glints.add(this.x[i], 0.95, this.z[i], -0.9, rgb[j] * 2.4, rgb[j + 1] * 2.2, rgb[j + 2] * 1.6, 0.95);
       } else {
         const y = 0.9 + Math.sin(time * 2 + this.phase[i]) * 0.12;
-        glints.add(this.x[i], y, this.z[i], 1.1, rgb[j] * 2, rgb[j + 1] * 2, rgb[j + 2] * 2, pulse);
-        glints.add(this.x[i], y, this.z[i], 3.2, rgb[j], rgb[j + 1], rgb[j + 2], 0.3 * pulse);
+        glints.add(this.x[i], y, this.z[i], 1.7, rgb[j] * 2.4, rgb[j + 1] * 2.4, rgb[j + 2] * 2.4, pulse);
+        glints.add(this.x[i], y, this.z[i], 5.2, rgb[j], rgb[j + 1], rgb[j + 2], 0.34 * pulse);
       }
     }
   }

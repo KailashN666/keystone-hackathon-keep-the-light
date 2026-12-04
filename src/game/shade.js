@@ -1,4 +1,7 @@
 import { Color, Vector3 } from 'three';
+import { smoothstep } from './util.js';
+
+const _c = new Color();
 
 // GLSL and uniforms shared by the ground, the grass, the Hollow and the figure, so every
 // surface agrees on where the moon, the lantern and the lit beacons are. The uniform objects are
@@ -8,13 +11,22 @@ import { Color, Vector3 } from 'three';
 export const BEACON_MAX = 8; // lit beacons the shaders can show at once, the nearest to the player
 
 // The moon as a directional light and the sky as an ambient, both already scaled by intensity.
-// Divided by pi like three's own Lambert, so these shaders match the Lambert props.
+// Divided by pi like three's own Lambert, so these shaders match the Lambert props. At dawn the
+// same two uniforms turn warm and brighten, and sunLight adds the wave of first sunlight that
+// sweeps the veld from the east: lit behind its front, brightest on the crest. uSunColor is
+// black all night, so sunLight is nothing then.
 export const MOON_PARS = /* glsl */ `
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uAmbient;
+uniform vec3 uSun;
+uniform vec3 uSunColor;
 vec3 moonLight(vec3 n) {
   return (uAmbient + uMoonColor * max(dot(n, uMoonDir), 0.0)) * 0.3183;
+}
+vec3 sunLight(vec3 p) {
+  float u = dot(p.xz, uSun.xz) - uSun.y;
+  return uSunColor * ((smoothstep(-5.0, 1.0, u) * 0.6 + exp(-u * u * 0.06) * 0.9) * 0.3183);
 }`;
 
 // The lantern's warm light on a point with normal n. Half wrapped so the edge of the pool is
@@ -68,6 +80,8 @@ export function createLightUniforms(cfg) {
     uMoonDir: { value: new Vector3(0, 1, 0) },
     uMoonColor: { value: new Color() },
     uAmbient: { value: new Color() },
+    uSun: { value: new Vector3(0, 0, 1) }, // x, z: where the dawn comes from; y: how far its front has come along that line
+    uSunColor: { value: new Color(0, 0, 0) }, // black all night
     uLantern: { value: new Vector3() },
     uWarmColor: { value: new Color(cfg.lanternColor) },
     uLanternPower: { value: 1 },
@@ -81,11 +95,18 @@ export function createLightUniforms(cfg) {
 }
 
 // The values that change with the tunables: colours and the pool shape. moonScale dims the
-// moon when cloud comes over (the Swell).
-export function applyLightTunables(u, cfg, moonDir, moonScale = 1) {
+// moon when cloud comes over (the Swell); dawn (0 night to 1 day) turns the moon's light into
+// the sun's and lifts the ambient. Everything is computed afresh from the config each call, so
+// dawn 0 is the night again, exactly.
+export function applyLightTunables(u, cfg, moonDir, moonScale = 1, dawn = 0) {
   u.uMoonDir.value.copy(moonDir);
   u.uMoonColor.value.set(cfg.moonLightColor).multiplyScalar(cfg.moonLightIntensity * moonScale);
   u.uAmbient.value.set(cfg.ambientColor).multiplyScalar(cfg.ambientIntensity);
+  if (dawn > 0) {
+    const day = smoothstep(0.15, 1, dawn);
+    u.uMoonColor.value.lerp(_c.set(cfg.dawnSunColor).multiplyScalar(cfg.dawnSunIntensity), day);
+    u.uAmbient.value.lerp(_c.set(cfg.dawnAmbientColor).multiplyScalar(cfg.dawnAmbientIntensity), day);
+  }
   u.uWarmColor.value.set(cfg.lanternColor);
   u.uPoolStrength.value = cfg.lanternPoolStrength;
   u.uPoolCore.value = cfg.lanternPoolCore;

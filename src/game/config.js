@@ -11,12 +11,24 @@ export const CONFIG = {
   textIntro: 'Hold to walk. Keep the lantern lit until dawn.',
   textDeathSkelms: 'The skelms took you.', // second line of the death screen when health ran out
   textDeathOil: 'The oil ran dry.', // and when the lantern guttered out
+  textDawn: 'Dawn on the veld.', // the line on the dawn card
+  textOilCan: 'Oil. Walk over it.', // the quiet lines, each once a run, in the intro line's place
+  textOilLow: 'Oil is running low.',
+  textOilDying: 'The lantern is dying.',
+  textLampPost: 'A lamp post. Stand by it.',
+  textHelp1: 'Skelms burn in your light. Keep them in it.', // the three lines of help on the pause screen
+  textHelp2: 'Oil cans glint amber. Walk over them.',
+  textHelp3: 'Stand by a lamp post to light it.',
   announceShamblers: 'Shamblers. Stooped shades with ember eyes.', // each kind, the first time it appears
   announceRunners: 'Runners. Thin shapes with pale eyes, never alone.',
   announceBrutes: 'Brutes. Broad and hunched, eyes like coals.',
   announceSwell: 'The Swell.',
   announceHold: 3.5, // seconds an announcement is held
   announceFirst: 5.2, // seconds into the night for the first one, after the intro line has gone
+  announceAgain: 1, // and after Again, which has no intro line
+  hintOilLow: 40, // the oil under which "running low" is said
+  hintOilDying: 15, // and "the lantern is dying"
+  hintLampPost: 6, // metres from an unlit lamp post at which it is pointed out
 
   // ---- player
   playerHealth: 100, // starting health, no regeneration
@@ -50,7 +62,7 @@ export const CONFIG = {
   grassLanternTip: 1.5, // and at its tip
 
   // ---- the Skelms (hollow in the code). The Shambler is the base kind.
-  hollowHealth: 30,
+  hollowHealth: 32,
   hollowSpeed: 2.2,
   hollowDrift: 0.45, // weight of the random wander mixed into the chase direction
   hollowWanderRate: 2.5, // how fast the wander angle changes (radians per second, random walk)
@@ -59,17 +71,18 @@ export const CONFIG = {
   hollowContactDamage: 6,
   hollowContactCooldown: 0.8, // seconds before the same one can hurt again
   hollowContactRange: 0.95, // centre to centre distance that counts as touching the player
-  hollowMinScale: 0.9,
-  hollowMaxScale: 1.2,
+  hollowMinScale: 1.0, // the Shambler's size, from this
+  hollowMaxScale: 1.3, // to this; the other kinds vary a little around their own scale
+  hollowShadow: 0.75, // darkness of the soft disc under every skelm, 0 for none
   hollowDissolveTime: 0.4, // seconds for a dying one to shrink away
   hollowShedRate: 5, // embers per second shed by one that is fully alight
   hollowBodyColor: '#050508',
   hollowRimColor: '#5b74c8', // cold moon rim
   hollowRimStrength: 0.14, // how much of that rim shows (Fresnel, power 4)
-  hollowWarmStrength: 1.6, // the lantern's warm light on one inside its reach
+  hollowWarmStrength: 1.6, // the lantern's warm edge on one inside its reach; the body itself stays dark
   hollowEyeColor: '#ff8a2a',
-  hollowEyeIntensity: 3.5, // multiplier on the eye colour; just above the bloom threshold
-  hollowEyeRadius: 0.03, // radius of each eye at scale 1
+  hollowEyeIntensity: 4.5, // multiplier on the eye colour; well above the bloom threshold, so the wall of eyes shows at the fog line
+  hollowEyeRadius: 0.035, // radius of each eye at scale 1
   hollowTitleCount: 14, // drifting at the edge of the light on the title screen
   hollowTitleRadius: 6.5, // how far from the player they drift there
   hollowFleeTime: 3, // seconds after begin during which the title crowd backs away before hunting
@@ -88,21 +101,21 @@ export const CONFIG = {
   runnerContactDamage: 5,
   runnerContactCooldown: 0.6,
   runnerPackSize: 4, // spawned together
-  runnerPackChance: 0.1, // the chance that one spawn is a pack, from runnerFrom
-  runnerPackChanceSwell: 0.14, // and from the Swell
+  runnerPackChance: 0.143, // the chance that one spawn is a pack, from runnerFrom: one in seven
+  runnerPackChanceSwell: 0.2, // and from the Swell: one in five
 
   // ---- Brutes, from bruteFrom: slow, heavy, and they shove
   bruteFrom: 120,
   bruteHealth: 180,
   bruteSpeed: 1.6,
-  bruteScale: 1.6,
+  bruteScale: 1.8,
   bruteEyeColor: '#ff3a1a',
   bruteContactDamage: 14,
   bruteContactCooldown: 1.2,
   bruteShove: 2.5, // metres the player is pushed away on contact
   bruteShoveTime: 0.3, // over this long
-  bruteEveryStart: 8, // one Brute per this many spawns at bruteFrom
-  bruteEveryEnd: 4, // and per this many by the end of the night
+  bruteEveryStart: 7, // one Brute per this many spawns at bruteFrom
+  bruteEveryEnd: 3, // and per this many by the end of the night
   bruteEmbers: 5, // embers a Brute leaves
 
   // ---- the Swell, from swellFrom to dawn
@@ -114,8 +127,8 @@ export const CONFIG = {
   // ---- spawning
   spawnGraceTime: 20, // the first seconds of the night spawn at the grace rate
   spawnGraceRate: 0.4, // per second during the grace
-  spawnRateStart: 1, // per second at 0:00 on the main curve
-  spawnRateEnd: 6, // per second at the end of the night, linear in between
+  spawnRateStart: 1.5, // per second at 0:00 on the main curve
+  spawnRateEnd: 8, // per second at the end of the night, linear in between
   spawnMax: 350, // never more alive than this
   spawnRadius: 24, // first try distance from the player; pushed out until off screen
   spawnRadiusStep: 5, // added per retry
@@ -125,8 +138,10 @@ export const CONFIG = {
 
   // ---- burning, made legible
   igniteTime: 0.6, // seconds in the light for a skelm's glow to rise fully
-  igniteGlow: 2.2, // strength of that glow in the body shader
-  deathFlash: 2.5, // extra glow at the moment of death, falling as the body shrinks
+  igniteGlow: 1.6, // strength of the fire on the body; much higher and the tone mapping washes it to cream
+  igniteHot: '#ff9a1e', // the fire where it is thickest, at the hem: it shows as yellow
+  igniteCool: '#ff5a0c', // and where it thins out higher up: orange
+  deathFlash: 2.5, // at the moment of death the fire takes the whole body, falling as it shrinks
   frostBurn: 2, // frozen skelms burn this many times faster
   streakKills: 5, // this many kills
   streakWindow: 4, // within this many seconds make the flame flare
@@ -134,7 +149,8 @@ export const CONFIG = {
   streakTime: 1, // for this long
 
   // ---- embers on the ground, and levels
-  emberPullRadius: 1.5, // embers within this fly to the player
+  emberPullRadius: 3.5, // embers this close to the light's centre fly to the player, at the least
+  emberPullPad: 0.5, // and so does everything within the light's own radius plus this: what dies in the light feeds you
   emberPullSpeed: 16,
   emberCollectRadius: 0.5,
   emberColor: '#ff9a2e',
@@ -179,15 +195,23 @@ export const CONFIG = {
   oilDimBelow: 40, // below this the light's radius and brightness shrink
   oilDimTo: 0.55, // to this fraction at zero
   oilLow: 25, // the gauge pulses under this
-  oilCanFrom: 30, // the first can, seconds into the night
+  oilBeaconBurn: 1.5, // the burn rate inside a lit beacon's light, so nobody stands at one all night
+  oilCanFrom: 20, // the first can, seconds into the night; it lands on screen
   oilCanEvery: 20, // then one this often
   oilCanMax: 3, // never more in the world
   oilCanGain: 40,
   oilCanColor: '#ffb040',
-  itemMinDist: 15, // cans and pickups appear at least this far from the player
-  itemMaxDist: 30, // and at most this far
+  oilCanBeaconGap: 8, // cans never lie this close to a lit beacon
+  itemMinDist: 8, // cans appear at least this far from the player
+  itemMaxDist: 14, // and at most this far: the camera shows about ten metres around the figure
+  powerMinDist: 10, // pickups likewise
+  powerMaxDist: 16,
+  markers: 1, // 1 for the dots at the screen edge that point at oil and pickups, 0 for none
+  markerOilBelow: 60, // the nearest can is pointed at while the oil is under this
+  markerMargin: 30, // pixels a marker keeps from the edge of the screen
+  markerFar: 45, // metres at which a marker has faded to its faintest
   itemTouch: 1.1, // collected within this distance
-  itemDespawn: 60, // one left this far behind is gone, to make room for the next
+  itemDespawn: 30, // one left this far behind is gone, to make room for the next near the player
 
   // ---- beacons
   beacons: 1, // 1 for lamp posts on the veld, 0 for none
@@ -254,9 +278,9 @@ export const CONFIG = {
   moonDistance: 500,
   moonRadius: 32,
   moonLightColor: '#7d90d0',
-  moonLightIntensity: 1.8, // directional light; the ground is a dark blue grey under it
+  moonLightIntensity: 2.52, // directional light; the ground is a blue grey under it
   moonLightElevation: 30, // the directional light sits higher than the disc for better modelling
-  ambientIntensity: 1.2,
+  ambientIntensity: 1.56,
   ambientColor: '#1a2248',
   starCount: 5200,
   groundSize: 1200,
@@ -299,5 +323,23 @@ export const CONFIG = {
   grain: 0.035,
   aberration: 0.003, // chromatic aberration, confined to the outer third of the frame
   damagePulse: 0.8, // strength of the red edge pulse on a hit
-  exposure: 1.15,
+  exposure: 1.3,
+  fearBelow: 30, // health under which the frame's edge breathes, slowly and faintly
+  fear: 1, // how strongly, 0 for none
+
+  // ---- the dawn: one value, 0 night to 1 day, that the sky, the fog, the lights and the post read
+  dawnSequence: 1, // 1 for the sunrise when the night is survived, 0 for the plain card
+  dawnPaleTime: 20, // seconds before the end of the night at which the eastern sky begins to pale
+  dawnPale: 0.18, // how far the dawn has come when the night ends
+  dawnTime: 12, // seconds the sunrise takes once the night is won
+  dawnAzimuth: 14, // degrees from +Z toward +X: where the sun comes up, a little left of the title camera's centre
+  dawnWaveStart: 36, // the wave of sunlight starts this many metres east of the player
+  dawnWaveSpeed: 8, // and sweeps west this fast; every skelm it passes burns
+  dawnRose: '#5e3a4e', // the horizon and the fog half way through
+  dawnAmber: '#8a5a44', // and at sunrise: the glow of the east is added over it in the sky
+  dawnZenith: '#3d4f86', // the top of the sky at sunrise
+  dawnSunColor: '#ffdcaa', // the light that takes over from the moon's
+  dawnSunIntensity: 3.4,
+  dawnAmbientColor: '#8f7f8a',
+  dawnAmbientIntensity: 1.9,
 };

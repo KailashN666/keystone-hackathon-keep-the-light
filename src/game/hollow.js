@@ -8,9 +8,9 @@ export const SHAMBLER = 0, RUNNER = 1, BRUTE = 2; // the kinds of Skelm
 const BURNERS = 48;
 const _c = new Color();
 
-// The Skelms (hollow in the code): a pool of typed arrays driving two instanced meshes, bodies
-// and eyes. The three kinds share the pool and the geometry; a kind is a row in the tables below
-// plus a scale and an eye colour per instance.
+// The Skelms (hollow in the code): a pool of typed arrays driving three instanced meshes, bodies,
+// eyes and the soft shadow under each. The three kinds share the pool and the geometry; a kind
+// is a row in the tables below plus a scale and an eye colour per instance.
 export class Hollow {
   constructor(scene, cfg, lightU) {
     this.cfg = cfg;
@@ -75,9 +75,10 @@ export class Hollow {
     const meshes = createHollowMeshes(cfg, lightU, n);
     this.bodies = meshes.bodies;
     this.eyes = meshes.eyes;
-    this.bodyCol = this.bodies.instanceColor.array; // r heat, g frost
+    this.shadows = meshes.shadows;
+    this.bodyCol = this.bodies.instanceColor.array; // r heat, g frost, b a number of the skelm's own for its fire
     this.eyeCol = this.eyes.instanceColor.array;
-    scene.add(this.bodies, this.eyes);
+    scene.add(this.bodies, this.eyes, this.shadows);
 
     this._m = new Matrix4();
     this._p = new Vector3();
@@ -126,7 +127,8 @@ export class Hollow {
     this.vx[i] = 0;
     this.vz[i] = 0;
     this.hp[i] = this.kHp[kind];
-    this.scale[i] = lerp(cfg.hollowMinScale, cfg.hollowMaxScale, Math.random());
+    // Shamblers come in the config's range of sizes; the other kinds vary a little around their own
+    this.scale[i] = kind === SHAMBLER ? lerp(cfg.hollowMinScale, cfg.hollowMaxScale, Math.random()) : 0.95 + Math.random() * 0.15;
     this.phase[i] = Math.random() * 6.283;
     this.wander[i] = Math.random() * 6.283;
     this.yaw[i] = Math.atan2(faceX - x, faceZ - z);
@@ -156,6 +158,7 @@ export class Hollow {
     this.free[this.freeTop++] = i;
     this.bodies.setMatrixAt(i, HIDDEN);
     this.eyes.setMatrixAt(i, HIDDEN);
+    this.shadows.setMatrixAt(i, HIDDEN);
   }
 
   clear() {
@@ -165,6 +168,7 @@ export class Hollow {
     this.decoy = false;
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
+    this.shadows.instanceMatrix.needsUpdate = true;
   }
 
   clearBurners() {
@@ -246,6 +250,24 @@ export class Hollow {
       if (this.state[i] !== ALIVE) continue;
       const dx = this.x[i] - cx, dz = this.z[i] - cz;
       if (dx * dx + dz * dz < r2) this.kill(i);
+    }
+  }
+
+  // The dawn: a line of sunlight crosses the veld from the east and every skelm it passes
+  // burns. (ex, ez) is the flat unit vector toward the east, front how far along it, from
+  // (cx, cz), the line has come; whatever is east of the line burns away, whatever is within
+  // band metres ahead of it catches fire first.
+  sunrise(cx, cz, ex, ez, front, band) {
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const u = (this.x[i] - cx) * ex + (this.z[i] - cz) * ez - front;
+      if (u >= 0) {
+        this.ignite[i] = 1;
+        this.kill(i);
+      } else if (u > -band) {
+        if (this.ignite[i] <= 0 && this.onIgnite) this.onIgnite(this.kind[i]);
+        this.ignite[i] = Math.max(this.ignite[i], 1 + u / band);
+      }
     }
   }
 
@@ -397,7 +419,9 @@ export class Hollow {
         ignite[i] = Math.min(1, ignite[i] + igniteRate);
         hp[i] -= dps * (frozen ? frostBurn : 1) * dt;
         if (this.onShed && Math.random() < (0.3 + ignite[i]) * shedRate * dt) {
-          this.onShed(ix + (Math.random() - 0.5) * 0.5, 0.4 + Math.random() * 1.6 * this.scale[i] * this.kSy[k], iz + (Math.random() - 0.5) * 0.5);
+          // the embers come off the fire itself: from the hem up to where it has climbed
+          const top = (0.3 + 1.2 * ignite[i]) * this.scale[i] * this.kSy[k];
+          this.onShed(ix + (Math.random() - 0.5) * 0.5, 0.1 + Math.random() * top, iz + (Math.random() - 0.5) * 0.5);
         }
         if (hp[i] <= 0) this.kill(i);
       } else if (ignite[i] > 0) {
@@ -407,6 +431,7 @@ export class Hollow {
     }
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
+    this.shadows.instanceMatrix.needsUpdate = true;
     this.bodies.instanceColor.needsUpdate = true;
     this.eyes.instanceColor.needsUpdate = true;
   }
@@ -414,6 +439,7 @@ export class Hollow {
   // Every rendered frame: the sway clock, the lantern's reach, the slight flicker of every eye.
   update(time, radius) {
     const cfg = this.cfg;
+    this.shadows.visible = cfg.hollowShadow > 0;
     const u = this.bodies.material.uniforms;
     u.uTime.value = time;
     u.uRadius.value = radius;
@@ -421,9 +447,10 @@ export class Hollow {
     this.eyes.material.color.setScalar(cfg.hollowEyeIntensity * f);
   }
 
-  // One instance into both meshes: position, facing, bob and lean, the kind's proportions and
+  // One instance into the meshes: position, facing, bob and lean, the kind's proportions and
   // the dissolve shrink in the matrix; heat and frost for the body and the eye colour (dimmed
-  // while frozen or stunned) in the instance colours.
+  // while frozen or stunned) in the instance colours; the shadow flat on the ground under it,
+  // 2 cm up, as wide as the body and shrinking with it.
   write(i, time) {
     const k = this.kind[i];
     const s0 = this.scale[i];
@@ -448,10 +475,13 @@ export class Hollow {
     this._m.compose(this._p, this._q, this._s);
     this.bodies.setMatrixAt(i, this._m);
     this.eyes.setMatrixAt(i, this._m);
+    const sr = 0.62 * sxz;
+    this._m.makeScale(sr, 1, sr).setPosition(this.x[i], 0.02, this.z[i]);
+    this.shadows.setMatrixAt(i, this._m);
     const j = i * 3;
     this.bodyCol[j] = heat;
     this.bodyCol[j + 1] = frostAmt;
-    this.bodyCol[j + 2] = 0;
+    this.bodyCol[j + 2] = this.phase[i];
     const dim = held ? 0.12 : 1;
     const e = k * 3;
     this.eyeCol[j] = this.eyeRGB[e] * dim;
@@ -467,7 +497,10 @@ export class Hollow {
     u.uRimStrength.value = cfg.hollowRimStrength;
     u.uWarmStrength.value = cfg.hollowWarmStrength;
     u.uIgniteGlow.value = cfg.igniteGlow;
+    u.uFireHot.value.set(cfg.igniteHot);
+    u.uFireCool.value.set(cfg.igniteCool);
     u.uFrostColor.value.set(cfg.frostColor);
+    this.shadows.material.opacity = cfg.hollowShadow;
     this.grid.cellSize = cfg.hollowSeparation;
     this.refreshKinds();
   }

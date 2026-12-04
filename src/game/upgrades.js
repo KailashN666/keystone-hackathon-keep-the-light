@@ -71,7 +71,8 @@ export class Upgrades {
     live.lanternDamageEdge = b.lanternDamageEdge * hot;
     live.playerHealth = b.playerHealth + b.upVigour * r.vigour;
     live.playerSpeed = b.playerSpeed * (1 + b.upSwift * r.swift);
-    live.emberPullRadius = b.emberPullRadius + b.upDraw * r.draw;
+    live.emberDraw = b.upDraw * r.draw; // added to the pull, whichever of its two measures is in force
+    live.emberPullRadius = b.emberPullRadius + live.emberDraw;
     live.oilBurn = (b.oilTank / Math.max(1, b.oilSeconds)) * (1 + b.upBrighterOil * r.brighter); // per second
     live.wisps = r.wisps; // how many orbit the player
     live.flareGap = r.flare > 0 ? Math.max(1, b.flareEvery - b.flareStep * (r.flare - 1)) : 0; // 0 is no flare

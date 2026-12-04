@@ -48,7 +48,7 @@ body {
   display: none !important;
 }
 
-/* top bar: health and oil, the clock to dawn and the level, embers, beacons and kills */
+/* top bar: health over oil, the clock to dawn and the level, embers, beacons and skelms burned */
 .hud-top {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
@@ -66,6 +66,11 @@ body {
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.3s ease, visibility 0s 0.3s;
+}
+
+/* as the sun comes up it fades out slowly instead */
+.hud-top.off.slow {
+  transition: opacity 2.5s ease, visibility 0s 2.5s;
 }
 
 /* the line that tells a new player what to do, in the lower third */
@@ -96,61 +101,94 @@ body {
   100% { opacity: 0; }
 }
 
+/* health over oil: an icon, a bar and a small caps label each, in two colours that cannot be
+   mistaken for each other (rose and amber) */
 .gauges {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
-.health {
+.gauge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.gauge-health {
+  color: #e0665a;
+}
+
+.gauge-oil {
+  color: #e8a84a;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+}
+
+.bar {
   width: min(22vw, 200px);
   height: 10px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   overflow: hidden;
+}
+
+.gauge-label {
+  font-variant: small-caps;
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
 }
 
 .health-fill {
   height: 100%;
   width: 100%;
   transform-origin: left;
-  background: linear-gradient(90deg, #ffb15a, #ff7a2e);
-  box-shadow: 0 0 12px rgba(255, 160, 70, 0.5);
+  background: linear-gradient(90deg, #c9483f, #e0665a);
+  box-shadow: 0 0 10px rgba(224, 102, 90, 0.5);
   transition: transform 0.15s ease-out;
 }
 
 .health-fill.low {
-  background: linear-gradient(90deg, #ff5a3a, #c81e1e);
+  background: linear-gradient(90deg, #a81818, #ff4a3a);
 }
 
-/* the oil gauge beside the health bar: amber, pulsing when low */
 .oil {
-  width: min(14vw, 120px);
-  height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 200, 110, 0.22);
-  overflow: hidden;
+  border-color: rgba(232, 168, 74, 0.3);
 }
 
 .oil-fill {
   height: 100%;
   width: 100%;
   transform-origin: left;
-  background: linear-gradient(90deg, #c98a1e, #ffc65a);
-  box-shadow: 0 0 10px rgba(255, 190, 80, 0.45);
+  background: linear-gradient(90deg, #c98a1e, #e8a84a);
+  box-shadow: 0 0 10px rgba(232, 168, 74, 0.45);
   transition: transform 0.2s linear;
 }
 
-.oil.low {
+/* the oil gauge pulses when low */
+.gauge-oil.low {
   animation: oil-low 0.7s ease-in-out infinite;
 }
 
 @keyframes oil-low {
-  0%, 100% { opacity: 1; border-color: rgba(255, 200, 110, 0.22); }
-  50% { opacity: 0.45; border-color: rgba(255, 120, 60, 0.9); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 
 .mid {
@@ -168,7 +206,10 @@ body {
 }
 
 .level-num {
-  font-size: 0.72rem;
+  font-size: 0.8rem;
+  font-variant: small-caps;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--warm);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
@@ -212,8 +253,66 @@ body {
 }
 
 .stat {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
   white-space: nowrap;
+}
+
+.stat-label {
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+}
+
+.stat-num {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-flame .icon {
+  color: #ffb15a;
+}
+
+.stat-post .icon {
+  color: #ffd27a;
+}
+
+.stat-eyes .icon {
+  color: #ff8a2a;
+}
+
+/* a dot at the screen edge that points at oil or a pickup off screen, in the thing's colour */
+.marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.marker.off {
+  display: none;
+}
+
+.marker-dot {
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle, currentColor 0%, currentColor 26%, transparent 72%);
+  box-shadow: 0 0 14px 2px currentColor;
+}
+
+.marker.urgent .marker-dot {
+  animation: marker-urgent 0.7s ease-in-out infinite;
+}
+
+@keyframes marker-urgent {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.55); }
 }
 
 /* the ember count pulses once when an ember arrives */
@@ -352,26 +451,27 @@ body {
   color: var(--warm);
 }
 
+@media (max-width: 700px) {
+  /* a narrow screen keeps the icons and drops the words beside them */
+  .gauge-label,
+  .stat-label {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
-  /* a phone's top bar: narrower gauges, smaller figures, no kill count */
-  .health {
+  /* a phone's top bar: narrower gauges, smaller figures */
+  .bar {
     width: 18vw;
   }
 
-  .oil {
-    width: 11vw;
-  }
-
   .level-bar {
-    width: 20vw;
+    width: 18vw;
   }
 
   .stats {
-    font-size: 0.68rem;
-  }
-
-  .stat:last-child {
-    display: none;
+    font-size: 0.72rem;
+    padding-right: 46px;
   }
 
   .cards {
@@ -481,9 +581,70 @@ body {
 }
 
 .overlay-paused,
-.overlay-dead,
-.overlay-dawn {
+.overlay-dead {
   background: rgba(5, 6, 14, 0.55);
+}
+
+/* the dawn card darkens only what is behind its own words: the sunrise stays in the frame */
+.overlay-dawn {
+  background: radial-gradient(ellipse at 50% 52%, rgba(5, 6, 14, 0.62) 0%, rgba(5, 6, 14, 0.34) 48%, rgba(5, 6, 14, 0) 82%);
+  animation: dawn-card 1.6s ease both;
+}
+
+@keyframes dawn-card {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+/* three lines of help on the pause screen */
+.help {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+  margin-top: 2em;
+}
+
+.help-line {
+  margin: 0;
+  font-size: clamp(0.85rem, 2.3vw, 1.05rem);
+  letter-spacing: 0.05em;
+  color: var(--dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+/* the brightness slider: on the pause screen, and small in a corner of the title */
+.bright {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8em;
+  margin-top: 2.2em;
+  pointer-events: auto;
+  font-size: 0.9rem;
+  font-variant: small-caps;
+  letter-spacing: 0.14em;
+  color: var(--dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+  cursor: default;
+}
+
+.bright-range {
+  width: min(46vw, 220px);
+  margin: 0;
+  accent-color: #e8a84a;
+  cursor: pointer;
+}
+
+.bright-corner {
+  position: absolute;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 0.74rem;
+  opacity: 0.8;
+}
+
+.bright-corner .bright-range {
+  width: 96px;
 }
 
 .heading {

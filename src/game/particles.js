@@ -191,6 +191,19 @@ export class Particles {
         0.7 + Math.random() * 0.8, 0.06 + Math.random() * 0.07, 0.5 + Math.random() * 0.5
       );
     }
+    if (pale) return;
+    // and a burst of fire: a few big flames that leap up and are gone
+    const flames = 6 + Math.floor(Math.random() * 5);
+    const big = Math.min(1.6, Math.max(0.8, scale));
+    for (let k = 0; k < flames; k++) {
+      const a = Math.random() * 6.283;
+      const r = Math.random() * 0.3 * scale;
+      this.embers.emit(
+        x + Math.cos(a) * r, 0.2 + Math.random() * 1.2 * scale, z + Math.sin(a) * r,
+        Math.cos(a) * 0.5, 2.2 + Math.random() * 1.8, Math.sin(a) * 0.5,
+        0.3 + Math.random() * 0.25, (0.16 + Math.random() * 0.12) * big, 0.25 + Math.random() * 0.35
+      );
+    }
   }
 
   shed(x, y, z) {

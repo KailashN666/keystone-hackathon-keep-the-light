@@ -98,6 +98,7 @@ export class Beacons {
     this.signature = -1;
     this.charge = 0;
     this.charging = -1;
+    this.nearUnlit2 = Infinity; // squared distance from the player to the nearest unlit post, each step
     this.pcx = 0x7fffffff;
     this.pcz = 0x7fffffff;
     this.rgb = new Float32Array(3);
@@ -117,6 +118,7 @@ export class Beacons {
     this.litZ.length = 0;
     this.charge = 0;
     this.charging = -1;
+    this.nearUnlit2 = Infinity;
     this.ring.visible = false;
     this.pcx = 0x7fffffff; // rebuild the field with every lamp dead
     this.n = 0;
@@ -179,15 +181,18 @@ export class Beacons {
     const cfg = this.cfg;
     const px = playerPos.x, pz = playerPos.z;
     let best = -1, bestD = cfg.beaconTouch * cfg.beaconTouch;
+    let nearest = Infinity;
     for (let i = 0; i < this.n; i++) {
       if (this.flit[i]) continue;
       const dx = this.fx[i] - px, dz = this.fz[i] - pz;
       const d2 = dx * dx + dz * dz;
+      if (d2 < nearest) nearest = d2;
       if (d2 < bestD) {
         bestD = d2;
         best = i;
       }
     }
+    this.nearUnlit2 = nearest;
     if (best !== this.charging) {
       this.charging = best;
       this.charge = 0;
@@ -249,6 +254,17 @@ export class Beacons {
       else arr[k].set(0, 0, 0);
     }
     this.u.uBeaconCount.value = count;
+  }
+
+  // True when the point is within the squared distance r2 of any beacon lit this run: the oil
+  // burns faster in a beacon's light, and no can is put down beside one.
+  litWithin(x, z, r2) {
+    const lx = this.litX, lz = this.litZ;
+    for (let i = 0; i < lx.length; i++) {
+      const dx = lx[i] - x, dz = lz[i] - z;
+      if (dx * dx + dz * dz < r2) return true;
+    }
+    return false;
   }
 
   // The lit beacons near the player burn what comes close, at dps.

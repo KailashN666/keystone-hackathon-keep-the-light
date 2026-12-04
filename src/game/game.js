@@ -1,4 +1,4 @@
-import { AdditiveBlending, CircleGeometry, Color, Mesh, MeshBasicMaterial, NormalBlending, Scene, WebGLRenderer } from 'three';
+import { AdditiveBlending, CircleGeometry, Color, Mesh, MeshBasicMaterial, NormalBlending, Scene, Vector3, WebGLRenderer } from 'three';
 import { CONFIG } from './config.js';
 import { events } from './events.js';
 import { World } from './world.js';
@@ -19,14 +19,40 @@ import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Debug } from './debug.js';
 import { applyLightTunables, createLightUniforms, syncLantern } from './shade.js';
-import { damp, lerp, radialSprite } from './util.js';
+import { clamp, damp, lerp, radialSprite, smoothstep } from './util.js';
 
 const STEP = 1 / 60; // the simulation runs at a fixed 60 Hz
 const MAX_DELTA = 0.1; // a hidden tab never teleports the horde
 const PATCHES = 24; // patches of fire (Afterburn) alight at once
 const PHASES = ['shamblers', 'runners', 'brutes', 'swell'];
 const POWER_LABELS = ['', 'Wildfire', 'Frost', 'Thunder', 'Will-o\'-the-wisp'];
+const FLASHES = 16; // skelms seen burning away at once
+const FLASH_TIME = 0.4; // seconds the burst of fire of a death lasts
+const BRIGHT_KEY = 'keepthelight.brightness';
+const BRIGHT_MIN = 0.6, BRIGHT_MAX = 1.8;
 const _c = new Color();
+const _v = new Vector3();
+const _mark = { x: 0, y: 0 };
+
+// The brightness setting is the one thing kept between visits. Storage can be missing, empty,
+// full or forbidden (a private window, a sandboxed frame): the game runs the same without it.
+function loadBrightness() {
+  try {
+    const v = parseFloat(window.localStorage.getItem(BRIGHT_KEY));
+    if (Number.isFinite(v)) return clamp(v, BRIGHT_MIN, BRIGHT_MAX);
+  } catch (err) {
+    // no storage here: the default will do
+  }
+  return 1;
+}
+
+function saveBrightness(v) {
+  try {
+    window.localStorage.setItem(BRIGHT_KEY, String(v));
+  } catch (err) {
+    // the choice lasts for this visit only
+  }
+}
 
 // A soft disc lying on the ground: the ring of frost, the scorch of thunder.
 function groundDisc(scene, color, blending) {
@@ -40,10 +66,10 @@ function groundDisc(scene, color, blending) {
   return mesh;
 }
 
-// States: title, playing, paused, dead, dawn; while playing, the upgrade cards may be up
-// (choosing). The loop simulates at 60 Hz with an accumulator and renders every frame. One
-// multiplier, timeScale, scales the fixed step: the cards, the HUD and the camera run on real
-// time, everything simulated on scaled time.
+// States: title, playing, paused, dead, dawning (the sunrise that follows a night survived),
+// dawn (its card); while playing, the upgrade cards may be up (choosing). The loop simulates at
+// 60 Hz with an accumulator and renders every frame. One multiplier, timeScale, scales the fixed
+// step: the cards, the HUD and the camera run on real time, everything simulated on scaled time.
 export class Game {
   // renderer is only ever passed by a test that runs the game without a canvas.
   constructor(container, title, renderer) {
@@ -87,6 +113,9 @@ export class Game {
     this.post = new Post(this.renderer, this.scene, this.camera, cfg, this.width, this.height);
     this.input = new Input(this.renderer.domElement);
     this.hud = new Hud(container, title, cfg);
+    this.brightness = loadBrightness();
+    this.post.brightness = this.brightness;
+    this.hud.setBrightness(this.brightness);
 
     this.state = 'title';
     this.time = 0; // simulation time
@@ -137,6 +166,25 @@ export class Game {
     this.patchCursor = 0;
     this.secondUsed = false; // Second Wind is spent
     this.secondPending = false;
+    // the lines in the intro's place: the kinds as they first appear and the quiet hints, one at a time
+    this.lines = [];
+    this.lineLeft = 0; // seconds the line on screen still has
+    this.saidLow = false; // each hint is said once a run
+    this.saidDying = false;
+    this.saidPost = false;
+    // the dawn: one value, 0 night to 1 day, that the sky, the fog, the lights and the post read
+    this.dawnT = 0;
+    this.dawnShown = 0; // the value last handed to them
+    this.dawnFrom = 0; // where the sunrise starts from
+    this.dawnClock = 0; // seconds into the sunrise
+    this.sunUp = false; // true from the moment the night is won: the wave of sunlight is out
+    this.sunFront = 0; // how far east of the player its front is
+    // the burst of fire where a skelm burnt away
+    this.flashX = new Float32Array(FLASHES);
+    this.flashZ = new Float32Array(FLASHES);
+    this.flashS = new Float32Array(FLASHES);
+    this.flashT = new Float32Array(FLASHES);
+    this.flashCursor = 0;
     // payloads of the frequent events, reused
     this.evBurn = { kind: 0 };
     this.evKill = { kind: 0, x: 0, z: 0 };
@@ -144,6 +192,8 @@ export class Game {
     // colours of the things the game draws as glints
     this.flameRGB = [0, 0, 0];
     this.decoyRGB = [0, 0, 0];
+    this.fireRGB = [0, 0, 0];
+    this.itemCss = ['', '', '', '', '']; // the colour of each kind of item, for its marker
     this.readColors();
 
     // adaptive quality
@@ -166,6 +216,12 @@ export class Game {
       this.events.emit('burn', this.evBurn);
     };
     this.items.onTake = (type, x, z) => this.take(type, x, z);
+    this.items.onFirstCan = () => this.say(this.cfg.textOilCan);
+    this.hud.onBrightness = (v) => {
+      this.brightness = clamp(v, BRIGHT_MIN, BRIGHT_MAX);
+      this.post.brightness = this.brightness;
+      saveBrightness(this.brightness);
+    };
     this.hud.onBegin = () => this.begin();
     this.hud.onResume = () => this.resume();
     this.hud.onPause = () => this.pause();
@@ -196,6 +252,15 @@ export class Game {
     this.decoyRGB[0] = _c.r;
     this.decoyRGB[1] = _c.g;
     this.decoyRGB[2] = _c.b;
+    _c.set(cfg.igniteHot);
+    this.fireRGB[0] = _c.r;
+    this.fireRGB[1] = _c.g;
+    this.fireRGB[2] = _c.b;
+    this.itemCss[OIL] = cfg.oilCanColor;
+    this.itemCss[WILDFIRE] = cfg.wildfireColor;
+    this.itemCss[FROST] = cfg.frostColor;
+    this.itemCss[THUNDER] = cfg.thunderColor;
+    this.itemCss[WISP] = cfg.decoyColor;
   }
 
   key(code) {
@@ -211,7 +276,7 @@ export class Game {
       if (s === 'playing') this.pause();
       else if (s === 'paused') this.resume();
       else if (s === 'title') this.begin();
-      else this.again();
+      else if (s !== 'dawning') this.again(); // the sunrise plays out
     } else if (code === 'Enter') {
       if (s === 'title') this.begin();
       else if (s === 'dead' || s === 'dawn') this.again();
@@ -266,8 +331,23 @@ export class Game {
     this.decoyLeft = 0;
     this.powerLeft = 0;
     this.patchT.fill(0);
+    this.flashT.fill(0);
     this.secondUsed = false;
     this.secondPending = false;
+    this.lines.length = 0;
+    this.lineLeft = 0;
+    this.saidLow = false;
+    this.saidDying = false;
+    this.saidPost = false;
+    // the night again, exactly: every value the dawn touched is computed afresh from the config
+    this.dawnT = 0;
+    this.dawnClock = 0;
+    this.sunUp = false;
+    this.sunFront = 0;
+    this.swell = 0;
+    this.applyNight();
+    this.post.fear = 0;
+    this.post.fearTarget = 0;
     this.spawner.reset();
     this.player.reset();
     this.pickups.clear();
@@ -302,12 +382,12 @@ export class Game {
     this.enterPlay();
   }
 
-  // From an end screen: straight back in.
+  // From an end screen: straight back in. The lines still come: the first a second in.
   again() {
     this.resetRun(true);
     this.hollow.mode = 'hunt';
     this.fleeLeft = 0;
-    this.announceAt = 0.8;
+    this.announceAt = this.cfg.announceAgain;
     this.enterPlay();
   }
 
@@ -351,17 +431,39 @@ export class Game {
     const cfg = this.cfg;
     this.phase = p;
     const text = p === 0 ? cfg.announceShamblers : p === 1 ? cfg.announceRunners : p === 2 ? cfg.announceBrutes : cfg.announceSwell;
-    this.hud.announce(text, cfg.announceHold);
+    this.say(text);
     if (p === 3) this.swellTarget = 1;
     this.events.emit('phase', { which: PHASES[p], index: p });
   }
 
-  // Cloud over the moon and thicker mist, by how far the Swell has come in.
+  // A line in the intro's place and style: a kind of skelm as it first appears, or a quiet
+  // hint. They wait their turn, one on screen at a time; an urgent one goes to the front.
+  say(text, urgent) {
+    if (!text) return;
+    if (urgent) this.lines.unshift(text);
+    else this.lines.push(text);
+  }
+
+  // Every rendered frame, on real time: the next line when the last has gone. Never under the cards.
+  tickLines(dt) {
+    if (this.lineLeft > 0) this.lineLeft -= dt;
+    if (this.lineLeft > 0 || this.lines.length === 0 || this.state !== 'playing' || this.choosing) return;
+    const hold = this.cfg.announceHold;
+    this.hud.announce(this.lines.shift(), hold);
+    this.lineLeft = hold / 0.75 + 0.25; // the whole of its fade in and out, and a breath
+  }
+
+  // The sky, the fog and the lights, from two numbers: how far the Swell has come in (cloud
+  // over the moon, thicker mist) and how far the dawn has come. Nothing is carried over from
+  // the last call, so the night comes back exactly when both are zero again.
   applyNight() {
     const cfg = this.cfg;
+    const d = this.dawnT;
+    this.dawnShown = d;
     const moon = lerp(1, cfg.swellMoon, this.swell);
-    this.world.setNight(moon, lerp(1, cfg.swellMist, this.swell));
-    applyLightTunables(this.lightU, cfg, this.world.lightDir, moon);
+    this.world.setNight(moon, lerp(1, cfg.swellMist, this.swell), d);
+    applyLightTunables(this.lightU, cfg, this.world.lightDir, moon, d);
+    this.post.dawn = d;
   }
 
   // ---- embers, levels, the cards
@@ -370,7 +472,7 @@ export class Game {
     const cfg = this.cfg;
     this.embers++;
     this.hud.pulseEmbers();
-    if (cfg.levels <= 0) return;
+    if (cfg.levels <= 0 || this.state !== 'playing') return; // no cards once the night is over
     this.xp++;
     while (this.xp >= this.need) {
       this.xp -= this.need;
@@ -450,11 +552,33 @@ export class Game {
 
   skelmDied(x, z, scale, kind, frozen) {
     const cfg = this.cfg;
-    this.kills++;
     this.particles.burst(x, z, scale, frozen);
+    if (!frozen) {
+      // a burst of fire where it stood (the frozen go in pale shards instead)
+      const f = this.flashCursor;
+      this.flashCursor = (f + 1) % FLASHES;
+      this.flashX[f] = x;
+      this.flashZ[f] = z;
+      this.flashS[f] = scale;
+      this.flashT[f] = FLASH_TIME;
+    }
+    this.evKill.kind = kind;
+    this.evKill.x = x;
+    this.evKill.z = z;
+    if (this.state !== 'playing') {
+      // burnt by the sunrise: the sun's, not the player's
+      this.events.emit('kill', this.evKill);
+      return;
+    }
+    this.kills++;
+    // Its embers lie where it burnt, a Brute's five close together: all within the pull of the
+    // light it died in.
     const n = kind === BRUTE ? Math.max(1, cfg.bruteEmbers | 0) : 1;
     this.pickups.drop(x, z);
-    for (let k = 1; k < n; k++) this.pickups.drop(x + (Math.random() - 0.5) * 1.4, z + (Math.random() - 0.5) * 1.4);
+    for (let k = 1; k < n; k++) {
+      const a = Math.random() * 6.283, r = 0.15 + Math.random() * 0.25;
+      this.pickups.drop(x + Math.cos(a) * r, z + Math.sin(a) * r);
+    }
     if (cfg.afterburn > 0) {
       const p = this.patchCursor;
       this.patchCursor = (p + 1) % PATCHES;
@@ -472,9 +596,6 @@ export class Game {
       this.player.lantern.kick(1);
       ring.fill(-1);
     }
-    this.evKill.kind = kind;
-    this.evKill.x = x;
-    this.evKill.z = z;
     this.events.emit('kill', this.evKill);
   }
 
@@ -528,6 +649,8 @@ export class Game {
     this.state = 'dead';
     this.closeCards();
     this.timeScale = this.timeTarget = 1;
+    this.lines.length = 0;
+    this.post.fearTarget = 0;
     this.player.lantern.setLit(false);
     this.hollow.mode = 'still';
     this.hollow.decoy = false;
@@ -538,16 +661,63 @@ export class Game {
     this.events.emit('death', { cause, time: this.elapsed });
   }
 
+  // The night is won. The stats are the night's: nothing after this moment counts. With the
+  // sequence on, the sun comes up first (dawnStep) and the card follows; with it off, the card
+  // comes at once over the night sky.
   dawn() {
-    this.state = 'dawn';
+    const cfg = this.cfg;
     this.closeCards();
     this.timeScale = this.timeTarget = 1;
-    this.hollow.mode = 'still';
+    this.lines.length = 0;
+    this.post.fearTarget = 0;
+    this.hollow.mode = 'still'; // they stop where they are: nothing can touch the player now
     this.hollow.decoy = false;
+    this.hollow.clearBurners();
+    this.move.x = 0;
+    this.move.z = 0;
     this.hud.setEnd('dawn', this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount);
-    this.hud.show('dawn');
     this.rig.setMode('title');
     this.events.emit('dawn', { time: this.elapsed });
+    if (cfg.dawnSequence > 0) {
+      this.state = 'dawning';
+      this.dawnFrom = this.dawnT;
+      this.dawnClock = 0;
+      this.sunUp = true;
+      this.sunFront = cfg.dawnWaveStart;
+      this.hud.show('dawning');
+    } else {
+      this.state = 'dawn';
+      this.hud.show('dawn');
+    }
+  }
+
+  // One fixed step of the sunrise. The one value climbs to 1; a line of sunlight crosses the
+  // veld from the east and every skelm it passes catches and bursts into embers; then the card.
+  dawnStep(dt) {
+    const cfg = this.cfg;
+    const player = this.player, lantern = player.lantern, hollow = this.hollow;
+    this.dawnClock += dt;
+    const p = Math.min(1, this.dawnClock / Math.max(0.1, cfg.dawnTime));
+    this.dawnT = lerp(this.dawnFrom, 1, smoothstep(0, 1, p));
+    player.step(dt, 0, 0);
+    const east = this.world.east;
+    this.sunFront = cfg.dawnWaveStart - cfg.dawnWaveSpeed * this.dawnClock;
+    hollow.clearBurners();
+    hollow.sunrise(player.pos.x, player.pos.z, east.x, east.z, this.sunFront, 3);
+    hollow.step(dt, this.time, player, lantern);
+    // the embers already in the light still fly in; the card's numbers are the night's
+    this.pickups.step(dt, this.time, player.pos, lantern.worldPos, this.emberPull(), this.onCollect, this.onTrail);
+    if (p < 1) return;
+    hollow.sunrise(player.pos.x, player.pos.z, east.x, east.z, -1e6, 0); // none is left standing
+    this.state = 'dawn';
+    this.hud.show('dawn');
+  }
+
+  // How far from the light's centre an ember takes flight: the light's own radius and a little
+  // more, never less than the floor, and Draw on top of either.
+  emberPull() {
+    const cfg = this.cfg;
+    return Math.max(cfg.emberPullRadius, this.player.lantern.radius + cfg.emberPullPad + cfg.emberDraw);
   }
 
   start() {
@@ -589,6 +759,8 @@ export class Game {
     const player = this.player, lantern = player.lantern;
     if (st === 'playing') {
       this.playStep(dt);
+    } else if (st === 'dawning') {
+      this.dawnStep(dt);
     } else {
       this.move.x = 0;
       this.move.z = 0;
@@ -615,11 +787,21 @@ export class Game {
     // Oil: the lantern burns it; low, the light shrinks and dims; at nothing it gutters out.
     let oilScale = 1;
     if (cfg.oil > 0) {
-      this.oil = Math.max(0, this.oil - cfg.oilBurn * dt);
+      // a lit beacon's light is no place to wait out the night: the oil burns faster in it
+      const sheltered = cfg.beacons > 0 && this.beacons.litWithin(px, pz, cfg.beaconRadius * cfg.beaconRadius);
+      this.oil = Math.max(0, this.oil - cfg.oilBurn * (sheltered ? cfg.oilBeaconBurn : 1) * dt);
       if (this.oil < cfg.oilDimBelow) oilScale = lerp(cfg.oilDimTo, 1, this.oil / Math.max(1, cfg.oilDimBelow));
       const low = this.oil < cfg.oilLow;
       if (low && !this.oilLow) this.events.emit('lowoil', { oil: this.oil });
       this.oilLow = low;
+      if (!this.saidLow && this.oil < cfg.hintOilLow) {
+        this.saidLow = true;
+        this.say(cfg.textOilLow, true);
+      }
+      if (!this.saidDying && this.oil < cfg.hintOilDying) {
+        this.saidDying = true;
+        this.say(cfg.textOilDying, true);
+      }
       if (this.oil <= 0) {
         this.hud.setOil(0, true);
         this.die('oil');
@@ -680,6 +862,10 @@ export class Game {
         lantern.kick(0.6);
         this.events.emit('beacon', { count: this.beacons.litCount });
       }
+      if (!this.saidPost && this.beacons.nearUnlit2 < cfg.hintLampPost * cfg.hintLampPost) {
+        this.saidPost = true;
+        this.say(cfg.textLampPost);
+      }
       this.beacons.addBurners(hollow, cfg.beaconRadius, edge);
     }
     const wisps = cfg.wisps | 0;
@@ -708,8 +894,12 @@ export class Game {
     }
     if (this.state !== 'playing') return; // the last touch ended the run
 
-    this.pickups.step(dt, this.time, player.pos, this.onCollect, this.onTrail);
-    this.items.step(dt, t, player, lantern.radius);
+    this.pickups.step(dt, this.time, player.pos, lantern.worldPos, this.emberPull(), this.onCollect, this.onTrail);
+    this.items.step(dt, t, player, lantern.radius, this.camera, cfg.beacons > 0 ? this.beacons : null);
+    // the last seconds of the night: the eastern sky begins to pale
+    this.dawnT = cfg.dawnSequence > 0 ? cfg.dawnPale * smoothstep(cfg.nightLength - cfg.dawnPaleTime, cfg.nightLength, t) : 0;
+    // fear: under the mark the edge of the frame breathes, until healed above it
+    this.post.fearTarget = player.health < cfg.fearBelow ? 1 : 0;
 
     if (this.frostLeft > 0) this.frostLeft -= dt;
     if (this.scorchLeft > 0) this.scorchLeft -= dt;
@@ -736,6 +926,8 @@ export class Game {
     this.simClock += sdt;
     const player = this.player, lantern = player.lantern;
     this.rig.update(dt, this.clock, player.pos, this.move.x, this.move.z);
+    this.tickLines(dt);
+    this.drawMarkers();
     // The pool sits where the lantern is this frame: its place is taken again from the figure
     // here, after every step, and handed to the shaders unsmoothed.
     lantern.updateWorld(player.pos, player.yaw);
@@ -746,11 +938,22 @@ export class Game {
     this.grass.update(this.simClock, player.pos);
     this.props.update(dt, player.pos);
     if (cfg.beacons > 0) this.beacons.update(player.pos);
+    let night = this.dawnT !== this.dawnShown;
     if (Math.abs(this.swellTarget - this.swell) > 0.002) {
       this.swell = damp(this.swell, this.swellTarget, 0.6, dt);
-      this.applyNight();
+      night = true;
     }
-    this.drawLights();
+    if (night) this.applyNight();
+    // the wave of first sunlight, once the night is won: where its front is, and its colour
+    const lu = this.lightU;
+    if (this.sunUp) {
+      const e = this.world.east;
+      lu.uSun.value.set(e.x, player.pos.x * e.x + player.pos.z * e.z + this.sunFront, e.z);
+      lu.uSunColor.value.set(cfg.dawnSunColor).multiplyScalar(cfg.dawnSunIntensity);
+    } else {
+      lu.uSunColor.value.setScalar(0);
+    }
+    this.drawLights(dt);
     this.post.update(dt, this.clock);
     this.renderer.info.reset();
     this.post.render(dt);
@@ -758,15 +961,88 @@ export class Game {
     if (this.debug) this.debug.frame(dt, this.renderer, this.hollow, this);
   }
 
-  // Everything drawn as a point of light this frame, and the two discs on the ground.
-  drawLights() {
+  // Where on the screen's edge the marker for something lying at x, z sits, written into
+  // _mark in pixels; false when the thing itself is on screen and needs none. The point is
+  // projected with the camera and, when it falls outside the view, pulled back along the line
+  // from the centre of the screen onto a box a margin inside the viewport (a wider margin at the
+  // top, under the bar). A point behind the camera would project mirrored through the centre:
+  // there the direction is taken straight from view space instead and pushed out to the box.
+  markerAt(x, z) {
+    const cam = this.camera;
+    const w = this.width, h = this.height, m = this.cfg.markerMargin;
+    _v.set(x, 0.5, z).applyMatrix4(cam.matrixWorldInverse);
+    let nx, ny;
+    if (_v.z < -0.5) {
+      _v.applyMatrix4(cam.projectionMatrix);
+      nx = _v.x;
+      ny = _v.y;
+      if (Math.abs(nx) < 1 && Math.abs(ny) < 1) return false; // on screen
+    } else {
+      const l = Math.sqrt(_v.x * _v.x + _v.y * _v.y) || 1;
+      nx = (_v.x / l) * 1000;
+      ny = (_v.y / l) * 1000;
+    }
+    const bx = Math.max(0.1, 1 - (2 * m) / w);
+    const by = ny > 0 ? Math.max(0.1, 1 - (2 * (m + 44)) / h) : Math.max(0.1, 1 - (2 * m) / h);
+    const k = Math.min(1, bx / Math.max(1e-6, Math.abs(nx)), by / Math.max(1e-6, Math.abs(ny)));
+    _mark.x = (nx * k * 0.5 + 0.5) * w;
+    _mark.y = (-ny * k * 0.5 + 0.5) * h;
+    return true;
+  }
+
+  // The dots at the screen edge, every rendered frame: one for the nearest can of oil while the
+  // oil is under the mark (it pulses when the gauge does), one for every pickup while it lies
+  // there. Each fades with distance and is gone when the thing itself is on screen.
+  drawMarkers() {
+    const cfg = this.cfg, hud = this.hud, items = this.items;
+    let used = 0;
+    if (cfg.markers > 0 && (this.state === 'playing' || this.state === 'paused')) {
+      const px = this.player.pos.x, pz = this.player.pos.z;
+      let can = -1, canD = Infinity;
+      if (cfg.oil > 0 && this.oil < cfg.markerOilBelow) {
+        for (let i = 0; i < items.capacity; i++) {
+          if (items.type[i] !== OIL) continue;
+          const dx = items.x[i] - px, dz = items.z[i] - pz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < canD) {
+            canD = d2;
+            can = i;
+          }
+        }
+      }
+      for (let i = 0; i < items.capacity && used < hud.markerCount; i++) {
+        const t = items.type[i];
+        if (t < 0 || (t === OIL && i !== can)) continue;
+        if (!this.markerAt(items.x[i], items.z[i])) continue;
+        const dx = items.x[i] - px, dz = items.z[i] - pz;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        const a = clamp(1 - (0.7 * (d - 12)) / Math.max(1, cfg.markerFar - 12), 0.3, 1);
+        hud.setMarker(used++, true, _mark.x, _mark.y, a, this.itemCss[t], t === OIL && this.oilLow);
+      }
+    }
+    for (; used < hud.markerCount; used++) hud.setMarker(used, false);
+  }
+
+  // Everything drawn as a point of light this frame, and the two discs on the ground. dt is
+  // real time: the bursts of fire fade at their own pace whatever the world is doing.
+  drawLights(dt) {
     const cfg = this.cfg;
     const g = this.glints;
     const time = this.simClock;
     const player = this.player;
-    g.begin(cfg.fogNear, cfg.fogFar);
+    g.begin(cfg.fogNear, cfg.fogFar, time);
     this.items.draw(time, g);
     if (cfg.beacons > 0) this.beacons.draw(time, g);
+    // where a skelm burnt away: a ball of fire that swells and is gone
+    const fr = this.fireRGB;
+    for (let k = 0; k < FLASHES; k++) {
+      const left = this.flashT[k];
+      if (left <= 0) continue;
+      this.flashT[k] = left - dt;
+      const a = left / FLASH_TIME;
+      const s = Math.min(2, this.flashS[k]);
+      g.add(this.flashX[k], 0.9 * s, this.flashZ[k], (1.6 + 2.2 * (1 - a)) * s, fr[0] * 2.4, fr[1] * 2.4, fr[2] * 2.4, a * a);
+    }
     const f = this.flameRGB;
     if (this.state === 'playing') {
       const wisps = cfg.wisps | 0;

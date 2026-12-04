@@ -60,7 +60,7 @@ void main() {
   // The lantern lights a blade on its face whichever way the quad happens to stand: the normal
   // is taken as facing the lantern, so grass inside the pool is warm, brightest at the tips.
   vec3 warm = lanternLightFacing(vWorldPos) + beaconLight(vWorldPos);
-  vec3 col = albedo * (moonLight(n) * tip + warm * mix(uLanternGain.x, uLanternGain.y, vUv.y));
+  vec3 col = albedo * ((moonLight(n) + sunLight(vWorldPos)) * tip + warm * mix(uLanternGain.x, uLanternGain.y, vUv.y));
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
 }`;

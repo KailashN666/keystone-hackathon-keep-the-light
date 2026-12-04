@@ -18,6 +18,15 @@ export class Debug {
       game.spawner.spawnMany(350, game.camera, game.player, game.hollow);
     });
     this.el.append(spawn);
+    // jumps a run to just before the sky begins to pale, to see the dawn without playing to it
+    const dawn = document.createElement('button');
+    dawn.type = 'button';
+    dawn.textContent = 'to dawn';
+    dawn.addEventListener('click', () => {
+      if (game.state !== 'playing') return;
+      game.elapsed = Math.max(game.elapsed, game.cfg.nightLength - game.cfg.dawnPaleTime - 2);
+    });
+    this.el.append(dawn);
     for (const key of Object.keys(CONFIG)) {
       const value = CONFIG[key];
       const label = document.createElement('label');

@@ -1,15 +1,17 @@
 import {
-  Color, CylinderGeometry, InstancedMesh, LatheGeometry, Matrix4, MeshBasicMaterial, Quaternion, ShaderMaterial,
-  SphereGeometry, UniformsLib, UniformsUtils, Vector2, Vector3,
+  BufferAttribute, CircleGeometry, Color, CylinderGeometry, InstancedMesh, LatheGeometry, Matrix4, MeshBasicMaterial,
+  Quaternion, ShaderMaterial, SphereGeometry, UniformsLib, UniformsUtils, Vector2, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { smoothstep } from './util.js';
+import { radialSprite, smoothstep } from './util.js';
 import { LANTERN_PARS, MOON_PARS } from './shade.js';
 
 // One shader for the Hollow and for the figure. The Hollow are near black with a faint cold
-// Fresnel rim from the moon and a strong warm light inside the lantern's reach; the figure is a
-// lit coat, cool from the moon and warm from its own lantern, with a warm rim at its edges.
-// Instanced bodies also sway and wobble like smoke in the vertex shader.
+// Fresnel rim from the moon and, inside the lantern's reach, a warm edge: they stay shades. One
+// that is alight burns from the hem and the hands upward, orange to yellow, the head and
+// shoulders dark until it dies. The figure is a lit coat, cool from the moon and warm from its
+// own lantern, with a warm rim at its edges. Instanced bodies also sway and wobble like smoke in
+// the vertex shader.
 const SWAY = /* glsl */ `
   float ph = im[3].x * 0.37 + im[3].z * 0.51;
   float h = clamp(p.y * 0.45, 0.0, 1.0);
@@ -22,14 +24,20 @@ function bodyVert(instanced) {
   return /* glsl */ `
 #include <fog_pars_vertex>
 uniform float uTime;
+${instanced ? 'attribute float aHand;' : ''}
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
 varying vec3 vInst;
+varying vec3 vObj;
+varying float vHand;
 void main() {
   mat4 im = ${instanced ? 'modelMatrix * instanceMatrix' : 'modelMatrix'};
   vec3 p = position;
+  // the body's own space, before the instance's scale: the fire needs the height above the hem
+  vObj = position;
+  vHand = ${instanced ? 'aHand' : '0.0'};
   ${instanced ? SWAY : ''}
-  // per instance: r is the heat of a burning body, g how frozen it is
+  // per instance: r is the heat of a burning body, g how frozen it is, b a number of its own
 #ifdef USE_INSTANCING_COLOR
   vInst = instanceColor;
 #else
@@ -53,12 +61,30 @@ uniform float uWarmStrength;
 uniform float uTime;
 uniform float uRadius;
 uniform float uIgniteGlow;
+uniform vec3 uFireHot;
+uniform vec3 uFireCool;
 uniform vec3 uFrostColor;
 ${MOON_PARS}
 ${LANTERN_PARS}
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
 varying vec3 vInst;
+varying vec3 vObj;
+varying float vHand;
+float fhash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float fnoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(fhash(i), fhash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(fhash(i + vec3(0.0, 1.0, 0.0)), fhash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(fhash(i + vec3(0.0, 0.0, 1.0)), fhash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(fhash(i + vec3(0.0, 1.0, 1.0)), fhash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+    f.z);
+}
 void main() {
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(cameraPosition - vWorldPos);
@@ -67,16 +93,29 @@ void main() {
   float d = length(toL);
   float front = max(dot(n, toL / max(d, 0.001)), 0.0);
 #ifdef FIGURE
-  vec3 col = uBodyColor * (moonLight(n) + lanternLight(vWorldPos, n) * 1.4 + beaconLight(vWorldPos));
+  vec3 col = uBodyColor * (moonLight(n) + sunLight(vWorldPos) + lanternLight(vWorldPos, n) * 1.4 + beaconLight(vWorldPos));
   col += uWarmColor * (fres * 0.35 * uLanternPower);
   col += uRimColor * (fres * uRimStrength);
 #else
   vec3 col = uBodyColor + uRimColor * (fres * uRimStrength);
+  // In the lantern's light a skelm stays a shade: a warm edge and a little on the side that
+  // faces the light, never a lit body.
   float reach = 1.0 - smoothstep(uRadius * 0.3, uRadius * 1.5, d);
-  float crackle = 0.85 + 0.15 * sin(uTime * 9.0 + vWorldPos.x * 7.0 + vWorldPos.z * 5.0);
-  col += uWarmColor * (reach * (front * 0.8 + fres * 1.2) * uLanternPower * uWarmStrength * crackle);
-  // alight: the whole body glows from within, brightest at its edges, and flashes as it dies
-  col += uWarmColor * (vInst.r * uIgniteGlow * (0.35 + 0.65 * fres) * crackle);
+  col += uWarmColor * (reach * (front * 0.06 + fres * 0.4) * uLanternPower * uWarmStrength);
+  // Alight: fire rises from the hem, and from the hands, as the heat climbs to 1; noise makes
+  // it lick and flicker; it is yellow where it is thickest and orange where it thins. The head
+  // and shoulders stay near black. Above 1 (the moment of death) the fire takes the whole body.
+  float heat = vInst.r;
+  if (heat > 0.001) {
+    float ig = min(heat, 1.0);
+    float over = max(heat - 1.0, 0.0);
+    vec3 q = vec3(vObj.x * 5.0, vObj.y * 3.2 - uTime * 3.6, vObj.z * 5.0) + vInst.b * 7.0;
+    float fn = fnoise(q) * 0.65 + fnoise(q * 2.3 + 4.1) * 0.35;
+    float top = mix(0.3, 1.5, ig) + over * 0.9; // how high the fire has climbed, in the body's own metres
+    float fire = 1.0 - smoothstep(top * 0.3, top, vObj.y + (fn - 0.5) * (0.5 + 0.4 * ig));
+    fire = max(fire, vHand * (0.55 + 0.45 * fn)) * ig;
+    col += mix(uFireCool, uFireHot, fire * fire) * (fire * uIgniteGlow * (0.75 + 0.5 * fn) * (1.0 + over * 0.2));
+  }
   // frozen: a pale tint over everything
   col = mix(col, uFrostColor * (0.16 + 0.6 * fres), clamp(vInst.g, 0.0, 1.0));
 #endif
@@ -97,6 +136,16 @@ function limb(rTop, rBottom, ax, ay, az, bx, by, bz) {
   g.applyQuaternion(_q);
   g.translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
   return g;
+}
+
+// Marks how much of each vertex of a part is hand, from its height: fire catches at the hands
+// as well as at the hem. Every part carries the attribute so the parts still merge.
+function tagHand(geo, fn) {
+  const pos = geo.attributes.position;
+  const a = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) a[i] = fn(pos.getY(i));
+  geo.setAttribute('aHand', new BufferAttribute(a, 1));
+  return geo;
 }
 
 // The stoop: everything above the hips leans forward, more toward the head.
@@ -128,13 +177,14 @@ export function buildHollowBody() {
   const head = new SphereGeometry(0.17, 8, 6);
   head.scale(1, 1.08, 1);
   head.translate(0, HEAD.y, 0.12);
-  const parts = [body, head];
+  const parts = [tagHand(body, () => 0), tagHand(head, () => 0)];
   for (const side of [-1, 1]) {
-    parts.push(limb(0.05, 0.032, side * 0.33, 1.82, 0.04, side * 0.3, 0.78, 0.16));
+    // the forearm takes fire too, more toward the wrist
+    parts.push(tagHand(limb(0.05, 0.032, side * 0.33, 1.82, 0.04, side * 0.3, 0.78, 0.16), (y) => smoothstep(1.35, 0.8, y)));
     const hand = new SphereGeometry(0.055, 5, 4);
     hand.scale(0.8, 1.3, 0.8);
     hand.translate(side * 0.3, 0.74, 0.17);
-    parts.push(hand);
+    parts.push(tagHand(hand, () => 1));
   }
   const geo = mergeGeometries(parts);
   const p = geo.attributes.position;
@@ -164,6 +214,8 @@ function shadeUniforms(cfg, lightU, body) {
     uWarmStrength: { value: cfg.hollowWarmStrength },
     uRadius: { value: cfg.lanternRadius },
     uIgniteGlow: { value: cfg.igniteGlow },
+    uFireHot: { value: new Color(cfg.igniteHot) },
+    uFireCool: { value: new Color(cfg.igniteCool) },
     uFrostColor: { value: new Color(cfg.frostColor) },
     uTime: { value: 0 },
   }, lightU]);
@@ -200,20 +252,36 @@ export function createEyeMaterial(cfg) {
   return mat;
 }
 
-// Both instanced meshes, every instance hidden, culling off so they never vanish as a whole.
-// Both carry an instance colour from the start, so their programs are built with it: the eyes
-// as a colour, the bodies as two numbers (heat and frost) the body shader reads.
+// The three instanced meshes, every instance hidden, culling off so they never vanish as a
+// whole. Bodies and eyes carry an instance colour from the start, so their programs are built
+// with it: the eyes as a colour, the bodies as three numbers (heat, frost and a number of the
+// skelm's own) the body shader reads. The third mesh is the contact shadow: a soft dark disc
+// under every skelm so that they read against lit ground, alpha blended, never written to the
+// depth buffer, and lifted off the ground it would otherwise fight with (hollow.js places it).
 export function createHollowMeshes(cfg, lightU, count) {
   const bodies = new InstancedMesh(buildHollowBody(), createBodyMaterial(cfg, lightU), count);
   const eyes = new InstancedMesh(buildHollowEyes(cfg.hollowEyeRadius), createEyeMaterial(cfg), count);
+  const disc = new CircleGeometry(1, 20);
+  disc.rotateX(-Math.PI / 2);
+  const shadowMat = new MeshBasicMaterial({
+    map: radialSprite(64, 1.3),
+    color: new Color(0, 0, 0),
+    transparent: true,
+    depthWrite: false,
+    opacity: cfg.hollowShadow,
+  });
+  const shadows = new InstancedMesh(disc, shadowMat, count);
+  shadows.renderOrder = 1; // before the mist, the discs of frost and scorch, and everything that glows
   bodies.frustumCulled = false;
   eyes.frustumCulled = false;
+  shadows.frustumCulled = false;
   const black = new Color(0, 0, 0);
   for (let i = 0; i < count; i++) {
     bodies.setMatrixAt(i, HIDDEN);
     eyes.setMatrixAt(i, HIDDEN);
+    shadows.setMatrixAt(i, HIDDEN);
     bodies.setColorAt(i, black);
     eyes.setColorAt(i, black);
   }
-  return { bodies, eyes };
+  return { bodies, eyes, shadows };
 }
