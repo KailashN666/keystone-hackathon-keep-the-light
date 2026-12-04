@@ -1,0 +1,107 @@
+import {
+  BoxGeometry, Color, CylinderGeometry, Group, Mesh, MeshLambertMaterial, Quaternion, SphereGeometry, Vector3,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { dampAngle } from './util.js';
+import { Lantern } from './lantern.js';
+
+const UP = new Vector3(0, 1, 0);
+const _q = new Quaternion();
+const _v = new Vector3();
+
+function limb(rTop, rBottom, ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const g = new CylinderGeometry(rTop, rBottom, len, 6, 1);
+  _q.setFromUnitVectors(UP, _v.set(dx / len, dy / len, dz / len));
+  g.applyQuaternion(_q);
+  g.translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+  return g;
+}
+
+// A lone figure in a long coat and a wide hat, one arm out holding the lantern. One geometry.
+export function buildFigure(cfg) {
+  const parts = [];
+  const coat = new CylinderGeometry(0.27, 0.2, 1.2, 10, 2);
+  coat.translate(0, 0.95, 0);
+  parts.push(coat);
+  const shoulders = new SphereGeometry(0.29, 10, 6);
+  shoulders.scale(1, 0.5, 0.75);
+  shoulders.translate(0, 1.52, 0);
+  parts.push(shoulders);
+  for (const x of [-0.1, 0.1]) {
+    const boot = new BoxGeometry(0.14, 0.4, 0.22);
+    boot.translate(x, 0.2, 0.02);
+    parts.push(boot);
+  }
+  const head = new SphereGeometry(0.15, 10, 8);
+  head.translate(0, 1.7, 0.02);
+  parts.push(head);
+  const hatTop = new CylinderGeometry(0.13, 0.15, 0.2, 10);
+  hatTop.translate(0, 1.9, 0);
+  parts.push(hatTop);
+  const brim = new CylinderGeometry(0.34, 0.34, 0.025, 14);
+  brim.translate(0, 1.8, 0.03);
+  parts.push(brim);
+  parts.push(limb(0.05, 0.045, 0.26, 1.45, 0.05, cfg.lanternSide, cfg.lanternHeight + 0.26, cfg.lanternForward));
+  parts.push(limb(0.05, 0.045, -0.26, 1.45, 0.0, -0.3, 0.9, -0.05));
+  return mergeGeometries(parts);
+}
+
+export class Player {
+  constructor(scene, cfg) {
+    this.cfg = cfg;
+    this.pos = new Vector3();
+    this.yaw = 0;
+    this.health = cfg.playerHealth;
+    this.moving = false;
+    this.bob = 0;
+    this.group = new Group();
+    scene.add(this.group);
+    this.mesh = new Mesh(buildFigure(cfg), new MeshLambertMaterial({ color: new Color('#2a2420') }));
+    this.group.add(this.mesh);
+    this.lantern = new Lantern(this.group, cfg);
+    this.reset();
+  }
+
+  reset() {
+    this.pos.set(0, 0, 0);
+    this.yaw = -0.6; // facing the moon on the title screen
+    this.health = this.cfg.playerHealth;
+    this.moving = false;
+    this.group.position.set(0, 0, 0);
+    this.group.rotation.y = this.yaw;
+    this.lantern.dim = 1;
+    this.lantern.lit = 1;
+    this.lantern.setLit(true);
+    this.lantern.updateWorld(this.pos, this.yaw);
+  }
+
+  get alive() {
+    return this.health > 0;
+  }
+
+  // One fixed step. dirX, dirZ is the wanted walk direction on the ground, length 0 to 1.
+  step(dt, dirX, dirZ) {
+    const cfg = this.cfg;
+    const len = Math.sqrt(dirX * dirX + dirZ * dirZ);
+    this.moving = len > 0.001;
+    if (this.moving) {
+      const speed = cfg.playerSpeed * Math.min(1, len);
+      this.pos.x += (dirX / len) * speed * dt;
+      this.pos.z += (dirZ / len) * speed * dt;
+      this.yaw = dampAngle(this.yaw, Math.atan2(dirX, dirZ), cfg.playerTurnRate, dt);
+      this.bob += dt * 11;
+    }
+    this.group.position.set(this.pos.x, this.moving ? Math.abs(Math.sin(this.bob)) * 0.04 : 0, this.pos.z);
+    this.group.rotation.y = this.yaw;
+    this.lantern.updateWorld(this.pos, this.yaw);
+  }
+
+  // Returns true when this hit was the last.
+  damage(amount) {
+    this.health = Math.max(0, this.health - amount);
+    this.lantern.hit();
+    return this.health <= 0;
+  }
+}

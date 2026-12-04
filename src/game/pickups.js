@@ -1,0 +1,94 @@
+import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Points } from 'three';
+import { createEmberMaterial } from './particles.js';
+
+const FREE = 0, RESTING = 1, PULLED = 2;
+
+// Embers left on the ground by the dead. They rest and pulse, then drift to the player when close.
+export class Pickups {
+  constructor(scene, cfg) {
+    this.cfg = cfg;
+    const n = (this.capacity = 400);
+    this.x = new Float32Array(n);
+    this.z = new Float32Array(n);
+    this.phase = new Float32Array(n);
+    this.state = new Uint8Array(n);
+    this.pos = new Float32Array(n * 3);
+    this.data = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) this.pos[i * 3 + 1] = -1000;
+    this.cursor = 0;
+    this.count = 0;
+    const geo = new BufferGeometry();
+    this.posAttr = new Float32BufferAttribute(this.pos, 3);
+    this.posAttr.setUsage(DynamicDrawUsage);
+    this.dataAttr = new Float32BufferAttribute(this.data, 3);
+    this.dataAttr.setUsage(DynamicDrawUsage);
+    geo.setAttribute('position', this.posAttr);
+    geo.setAttribute('aData', this.dataAttr);
+    this.material = createEmberMaterial(cfg.emberColor, cfg.emberHotColor, cfg.emberIntensity);
+    this.points = new Points(geo, this.material);
+    this.points.frustumCulled = false;
+    scene.add(this.points);
+  }
+
+  setScale(pxPerMetre) {
+    this.material.uniforms.uScale.value = pxPerMetre;
+  }
+
+  drop(x, z) {
+    const i = this.cursor;
+    this.cursor = i + 1 === this.capacity ? 0 : i + 1;
+    if (this.state[i] === FREE) this.count++;
+    this.state[i] = RESTING;
+    this.x[i] = x;
+    this.z[i] = z;
+    this.phase[i] = Math.random() * 6.283;
+  }
+
+  step(dt, time, playerPos, onCollect) {
+    const cfg = this.cfg;
+    const { x, z, state, pos, data, phase } = this;
+    const px = playerPos.x, pz = playerPos.z;
+    const pull = cfg.emberPullRadius, speed = cfg.emberPullSpeed * dt, collect = cfg.emberCollectRadius;
+    for (let i = 0; i < this.capacity; i++) {
+      if (state[i] === FREE) continue;
+      const k = i * 3;
+      const dx = px - x[i], dz = pz - z[i];
+      const d = Math.sqrt(dx * dx + dz * dz) + 1e-6;
+      if (state[i] === RESTING && d < pull) state[i] = PULLED;
+      if (state[i] === PULLED) {
+        if (d <= Math.max(speed, collect)) {
+          state[i] = FREE;
+          this.count--;
+          pos[k + 1] = -1000;
+          data[k + 1] = 0;
+          onCollect();
+          continue;
+        }
+        x[i] += (dx / d) * speed;
+        z[i] += (dz / d) * speed;
+      }
+      const pulled = state[i] === PULLED;
+      pos[k] = x[i];
+      pos[k + 1] = pulled ? 0.6 : 0.18 + Math.sin(time * 3 + phase[i]) * 0.05;
+      pos[k + 2] = z[i];
+      data[k] = pulled ? 0.16 : 0.12;
+      data[k + 1] = 0.7 + 0.3 * Math.sin(time * 5 + phase[i]);
+      data[k + 2] = 0.7;
+    }
+    this.posAttr.needsUpdate = true;
+    this.dataAttr.needsUpdate = true;
+    this.material.uniforms.uFogNear.value = cfg.fogNear;
+    this.material.uniforms.uFogFar.value = cfg.fogFar;
+  }
+
+  clear() {
+    this.state.fill(FREE);
+    this.count = 0;
+    for (let i = 0; i < this.capacity; i++) {
+      this.pos[i * 3 + 1] = -1000;
+      this.data[i * 3 + 1] = 0;
+    }
+    this.posAttr.needsUpdate = true;
+    this.dataAttr.needsUpdate = true;
+  }
+}
