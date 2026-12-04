@@ -1,7 +1,7 @@
 import './style.css';
 
 // Working title. Rename the game here and nowhere else in the code.
-const TITLE = 'KEYSTONE';
+const TITLE = 'Keep the Light';
 
 document.title = TITLE;
 
