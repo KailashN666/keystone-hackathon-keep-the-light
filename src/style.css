@@ -48,7 +48,7 @@ body {
   display: none !important;
 }
 
-/* top bar: health, the clock to dawn, embers and kills */
+/* top bar: health and oil, the clock to dawn and the level, embers, beacons and kills */
 .hud-top {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
@@ -96,8 +96,15 @@ body {
   100% { opacity: 0; }
 }
 
+.gauges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .health {
-  width: min(34vw, 260px);
+  width: min(22vw, 200px);
   height: 10px;
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.08);
@@ -118,6 +125,73 @@ body {
   background: linear-gradient(90deg, #ff5a3a, #c81e1e);
 }
 
+/* the oil gauge beside the health bar: amber, pulsing when low */
+.oil {
+  width: min(14vw, 120px);
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 200, 110, 0.22);
+  overflow: hidden;
+}
+
+.oil-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, #c98a1e, #ffc65a);
+  box-shadow: 0 0 10px rgba(255, 190, 80, 0.45);
+  transition: transform 0.2s linear;
+}
+
+.oil.low {
+  animation: oil-low 0.7s ease-in-out infinite;
+}
+
+@keyframes oil-low {
+  0%, 100% { opacity: 1; border-color: rgba(255, 200, 110, 0.22); }
+  50% { opacity: 0.45; border-color: rgba(255, 120, 60, 0.9); }
+}
+
+.mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+/* the level bar under the clock */
+.level {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.level-num {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--warm);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.level-bar {
+  width: min(26vw, 150px);
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.level-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: var(--warm);
+  box-shadow: 0 0 8px rgba(255, 170, 80, 0.7);
+  transition: transform 0.2s ease-out;
+}
+
 .clock {
   font-variant-numeric: tabular-nums;
   font-size: clamp(1.1rem, 3.4vw, 1.6rem);
@@ -127,14 +201,189 @@ body {
 
 .stats {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 1.2em;
+  gap: 0.1em 1.1em;
   padding-right: 50px;
-  font-size: clamp(0.8rem, 2.6vw, 1rem);
+  font-size: clamp(0.72rem, 2.4vw, 1rem);
   letter-spacing: 0.06em;
   color: var(--dim);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.stat {
+  display: inline-block;
   white-space: nowrap;
+}
+
+/* the ember count pulses once when an ember arrives */
+.stat.pulse {
+  animation: stat-pulse 0.32s ease-out;
+}
+
+@keyframes stat-pulse {
+  0% { transform: scale(1.3); color: #ffe2a0; text-shadow: 0 0 12px rgba(255, 190, 90, 0.9); }
+  100% { transform: scale(1); }
+}
+
+/* the timer of the power in use */
+.power {
+  position: absolute;
+  top: calc(74px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  transition: opacity 0.25s ease;
+}
+
+.power.off {
+  opacity: 0;
+}
+
+.power-name {
+  font-size: 0.78rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.power-bar {
+  width: min(44vw, 220px);
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.power-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+}
+
+/* an announcement: the intro's place and style, its own timing (the duration is set in code) */
+.intro.announce.show {
+  animation-name: announce;
+  animation-timing-function: ease;
+  animation-fill-mode: forwards;
+}
+
+@keyframes announce {
+  0% { opacity: 0; transform: translateY(8px); }
+  10% { opacity: 1; transform: none; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* the three upgrade cards of a level up */
+.cards {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2.4vw, 26px);
+  padding: 18px;
+}
+
+.cards.show {
+  animation: cards-in 0.35s ease-out both;
+}
+
+@keyframes cards-in {
+  0% { opacity: 0; transform: translateY(14px); }
+  100% { opacity: 1; transform: none; }
+}
+
+.card {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7em;
+  width: min(30vw, 250px);
+  min-height: min(46vh, 260px);
+  padding: 1.6em 1.1em 1.2em;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 177, 90, 0.55);
+  background: rgba(10, 9, 14, 0.82);
+  box-shadow: 0 0 34px rgba(255, 150, 60, 0.16), inset 0 0 40px rgba(255, 150, 60, 0.05);
+  color: var(--fg);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.card:hover {
+  border-color: #ffd08a;
+  background: rgba(34, 22, 12, 0.9);
+}
+
+.card-key {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  font-size: 0.8rem;
+  color: var(--dim);
+}
+
+.card-name {
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: clamp(1.1rem, 2.8vw, 1.6rem);
+  letter-spacing: 0.08em;
+  color: #f6e7c8;
+}
+
+.card-line {
+  font-size: clamp(0.8rem, 1.9vw, 0.98rem);
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.card-rank {
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--warm);
+}
+
+@media (max-width: 640px) {
+  /* a phone's top bar: narrower gauges, smaller figures, no kill count */
+  .health {
+    width: 18vw;
+  }
+
+  .oil {
+    width: 11vw;
+  }
+
+  .level-bar {
+    width: 20vw;
+  }
+
+  .stats {
+    font-size: 0.68rem;
+  }
+
+  .stat:last-child {
+    display: none;
+  }
+
+  .cards {
+    flex-direction: column;
+  }
+
+  .card {
+    width: min(86vw, 340px);
+    min-height: 0;
+    padding: 1em 1em 0.9em;
+    gap: 0.4em;
+  }
 }
 
 .pause-btn {
@@ -253,7 +502,9 @@ body {
 
 .end-stats {
   display: flex;
-  gap: clamp(18px, 6vw, 56px);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: clamp(14px, 4vw, 44px);
   margin: 2em 0;
 }
 

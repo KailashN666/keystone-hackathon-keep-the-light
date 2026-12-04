@@ -55,6 +55,11 @@ export class Player {
     this.health = cfg.playerHealth;
     this.moving = false;
     this.bob = 0;
+    this.vx = 0; // the velocity of the last step, walk and shove together
+    this.vz = 0;
+    this.shoveX = 0; // a shove in progress: a velocity and the time it still lasts
+    this.shoveZ = 0;
+    this.shoveLeft = 0;
     this.group = new Group();
     scene.add(this.group);
     // The same shader as the Hollow, in its figure form: lit by the moon and by its own lantern.
@@ -70,10 +75,12 @@ export class Player {
     this.yaw = -0.6; // facing the moon on the title screen
     this.health = this.cfg.playerHealth;
     this.moving = false;
+    this.vx = 0;
+    this.vz = 0;
+    this.shoveLeft = 0;
     this.group.position.set(0, 0, 0);
     this.group.rotation.y = this.yaw;
-    this.lantern.dim = 1;
-    this.lantern.lit = 1;
+    this.lantern.reset();
     this.lantern.setLit(true);
     this.lantern.updateWorld(this.pos, this.yaw);
   }
@@ -87,16 +94,38 @@ export class Player {
     const cfg = this.cfg;
     const len = Math.sqrt(dirX * dirX + dirZ * dirZ);
     this.moving = len > 0.001;
+    let vx = 0, vz = 0;
     if (this.moving) {
       const speed = cfg.playerSpeed * Math.min(1, len);
-      this.pos.x += (dirX / len) * speed * dt;
-      this.pos.z += (dirZ / len) * speed * dt;
+      vx = (dirX / len) * speed;
+      vz = (dirZ / len) * speed;
       this.yaw = dampAngle(this.yaw, Math.atan2(dirX, dirZ), cfg.playerTurnRate, dt);
       this.bob += dt * 11;
     }
+    // A shove slides the player along the ground and is over when its time is up.
+    if (this.shoveLeft > 0) {
+      const t = Math.min(dt, this.shoveLeft);
+      this.pos.x += this.shoveX * t;
+      this.pos.z += this.shoveZ * t;
+      this.shoveLeft -= dt;
+    }
+    this.pos.x += vx * dt;
+    this.pos.z += vz * dt;
+    this.pos.y = 0;
+    this.vx = vx;
+    this.vz = vz;
     this.group.position.set(this.pos.x, this.moving ? Math.abs(Math.sin(this.bob)) * 0.04 : 0, this.pos.z);
     this.group.rotation.y = this.yaw;
     this.lantern.updateWorld(this.pos, this.yaw);
+  }
+
+  // Pushes the player dist metres along (dx, dz) over time seconds, on the ground plane.
+  shove(dx, dz, dist, time) {
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < 1e-4 || time <= 0) return;
+    this.shoveX = ((dx / d) * dist) / time;
+    this.shoveZ = ((dz / d) * dist) / time;
+    this.shoveLeft = time;
   }
 
   // Returns true when this hit was the last.
@@ -104,6 +133,10 @@ export class Player {
     this.health = Math.max(0, this.health - amount);
     this.lantern.hit();
     return this.health <= 0;
+  }
+
+  heal(amount) {
+    this.health = Math.min(this.cfg.playerHealth, this.health + amount);
   }
 
   applyTunables() {

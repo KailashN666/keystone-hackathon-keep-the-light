@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh,
-  ShaderMaterial, UniformsLib, UniformsUtils, Vector3,
+  ShaderMaterial, UniformsLib, UniformsUtils, Vector2, Vector3,
 } from 'three';
 import { bladeTexture, cellSeed, lerp, seededRandom, smoothstep } from './util.js';
 import { LANTERN_PARS, MOON_PARS } from './shade.js';
@@ -45,6 +45,7 @@ const GRASS_FRAG = /* glsl */ `
 #include <fog_pars_fragment>
 uniform sampler2D uBlade;
 uniform vec3 uGrassColor;
+uniform vec2 uLanternGain;
 ${MOON_PARS}
 ${LANTERN_PARS}
 varying vec2 vUv;
@@ -56,7 +57,10 @@ void main() {
   vec3 albedo = uGrassColor * (vTint * t.rgb);
   float tip = mix(0.35, 1.0, vUv.y);
   vec3 n = vec3(0.0, 1.0, 0.0);
-  vec3 col = albedo * (moonLight(n) * tip + lanternLight(vWorldPos, n) * mix(0.65, 1.0, vUv.y));
+  // The lantern lights a blade on its face whichever way the quad happens to stand: the normal
+  // is taken as facing the lantern, so grass inside the pool is warm, brightest at the tips.
+  vec3 warm = lanternLightFacing(vWorldPos) + beaconLight(vWorldPos);
+  vec3 col = albedo * (moonLight(n) * tip + warm * mix(uLanternGain.x, uLanternGain.y, vUv.y));
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
 }`;
@@ -97,6 +101,8 @@ export class Grass {
     this.cellZ = new Int32Array(n).fill(0x7fffffff);
     this.pcx = 0x7fffffff;
     this.pcz = 0x7fffffff;
+    this.narrow = false; // half the tufts on a narrow screen
+    this.quality = 1; // and half again when the frame rate watchdog says so
 
     const geo = buildTuft();
     this.tuft = new Float32Array(this.capacity * 4);
@@ -109,6 +115,7 @@ export class Grass {
     const uniforms = UniformsUtils.merge([UniformsLib.fog, {
       uBlade: { value: null },
       uGrassColor: { value: new Color(cfg.grassColor) },
+      uLanternGain: { value: new Vector2(cfg.grassLanternLow, cfg.grassLanternTip) },
       uTime: { value: 0 },
       uWind: { value: cfg.grassWind },
       uPlayer: { value: new Vector3() },
@@ -129,12 +136,27 @@ export class Grass {
     this.setWidth(width);
   }
 
-  // Half the tufts on a narrow screen. Changes the stride, so every cell is refilled.
+  // Half the tufts on a narrow screen.
   setWidth(width) {
-    const perCell = width < 700 ? Math.max(1, Math.ceil(this.maxPerCell / 2)) : this.maxPerCell;
-    if (perCell === this.perCell && this.pcx !== 0x7fffffff) return;
-    this.perCell = perCell;
-    this.mesh.count = perCell * this.cells * this.cells;
+    const narrow = width < 700;
+    if (narrow === this.narrow && this.pcx !== 0x7fffffff) return;
+    this.narrow = narrow;
+    this.applyDensity();
+  }
+
+  // The adaptive quality step: a fraction of the tufts.
+  setQuality(q) {
+    this.quality = q;
+    this.applyDensity();
+  }
+
+  // The tufts per cell from the count, the screen and the quality, within the capacity built
+  // at start. Changes the stride, so every cell is refilled.
+  applyDensity() {
+    const n = this.cells * this.cells;
+    const want = (this.cfg.grassCount / n) * (this.narrow ? 0.5 : 1) * this.quality;
+    this.perCell = Math.max(1, Math.min(this.maxPerCell, Math.ceil(want)));
+    this.mesh.count = this.perCell * n;
     this.cellX.fill(0x7fffffff);
     this.pcx = 0x7fffffff;
   }
@@ -197,11 +219,8 @@ export class Grass {
     const u = this.material.uniforms;
     u.uGrassColor.value.set(cfg.grassColor);
     u.uWind.value = cfg.grassWind;
-    // count and height are baked into the cells: refill them, within the capacity built at start
-    const n = this.cells * this.cells;
-    this.perCell = Math.max(1, Math.min(this.maxPerCell, Math.ceil(cfg.grassCount / n)));
-    this.mesh.count = this.perCell * n;
-    this.cellX.fill(0x7fffffff);
-    this.pcx = 0x7fffffff;
+    u.uLanternGain.value.set(cfg.grassLanternLow, cfg.grassLanternTip);
+    // count and height are baked into the cells: refill them
+    this.applyDensity();
   }
 }

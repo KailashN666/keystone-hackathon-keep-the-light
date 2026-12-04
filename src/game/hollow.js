@@ -1,11 +1,16 @@
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { Color, Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { Grid } from './grid.js';
 import { dampAngle, lerp } from './util.js';
 import { HIDDEN, createHollowMeshes } from './hollowMesh.js';
 
 const FREE = 0, ALIVE = 1, DYING = 2;
+export const SHAMBLER = 0, RUNNER = 1, BRUTE = 2; // the kinds of Skelm
+const BURNERS = 48;
+const _c = new Color();
 
-// The Hollow: a pool of typed arrays driving two instanced meshes (bodies and eyes).
+// The Skelms (hollow in the code): a pool of typed arrays driving two instanced meshes, bodies
+// and eyes. The three kinds share the pool and the geometry; a kind is a row in the tables below
+// plus a scale and an eye colour per instance.
 export class Hollow {
   constructor(scene, cfg, lightU) {
     this.cfg = cfg;
@@ -19,24 +24,59 @@ export class Hollow {
     this.phase = new Float32Array(n);
     this.wander = new Float32Array(n);
     this.yaw = new Float32Array(n);
-    this.hit = new Float32Array(n);
+    this.hit = new Float32Array(n); // contact cooldown left
     this.dissolve = new Float32Array(n);
+    this.ignite = new Float32Array(n); // 0 dark to 1 fully alight
+    this.stun = new Float32Array(n); // seconds it still stands still (thunder, frost)
+    this.frost = new Float32Array(n); // seconds it is still frozen
+    this.kx = new Float32Array(n); // a throw in progress: a velocity and the time it still lasts
+    this.kz = new Float32Array(n);
+    this.kt = new Float32Array(n);
+    this.lungeCd = new Float32Array(n); // Runners: seconds to the next lunge
+    this.lungeT = new Float32Array(n); // and seconds of lunge left
+    this.lx = new Float32Array(n);
+    this.lz = new Float32Array(n);
+    this.kind = new Uint8Array(n);
     this.state = new Uint8Array(n);
     this.free = new Int32Array(n);
     for (let i = 0; i < n; i++) this.free[i] = n - 1 - i;
     this.freeTop = n;
     this.alive = 0; // alive, not yet dissolving
     // 'hunt' chases the player, 'ambient' drifts at the edge of the light, 'flee' backs away
-    // from it (the first seconds of a run), 'still' only sways
+    // from it (the first seconds of a run, Wildfire), 'still' only sways
     this.mode = 'ambient';
+    this.decoy = false; // true while something else is to be chased (the Will-o'-the-wisp)
+    this.targetX = 0;
+    this.targetZ = 0;
+    this.contactOn = true; // false while the upgrade cards are up
     this.grid = new Grid(n, cfg.hollowSeparation);
-    this.onHit = null; // (i) a Hollow touched the player
-    this.onDeath = null; // (x, z, scale)
-    this.onShed = null; // (x, y, z) an ember shed by a burning Hollow
+    this.onHit = null; // (kind, x, z) one touched the player
+    this.onDeath = null; // (x, z, scale, kind, frozen)
+    this.onShed = null; // (x, y, z) an ember shed by a burning one
+    this.onIgnite = null; // (kind) one caught fire
+
+    // Everything besides the lantern that burns them this step: beacons, wisps, patches of fire.
+    this.burnX = new Float32Array(BURNERS);
+    this.burnZ = new Float32Array(BURNERS);
+    this.burnR2 = new Float32Array(BURNERS);
+    this.burnDps = new Float32Array(BURNERS);
+    this.burnCount = 0;
+
+    // Per kind, refreshed from the config: health, speed, contact damage and cooldown, the
+    // body's scale across and up, the contact range, the eye colour.
+    this.kHp = new Float32Array(3);
+    this.kSpeed = new Float32Array(3);
+    this.kCooldown = new Float32Array(3);
+    this.kSxz = new Float32Array(3);
+    this.kSy = new Float32Array(3);
+    this.kContact = new Float32Array(3);
+    this.eyeRGB = new Float32Array(9);
 
     const meshes = createHollowMeshes(cfg, lightU, n);
     this.bodies = meshes.bodies;
     this.eyes = meshes.eyes;
+    this.bodyCol = this.bodies.instanceColor.array; // r heat, g frost
+    this.eyeCol = this.eyes.instanceColor.array;
     scene.add(this.bodies, this.eyes);
 
     this._m = new Matrix4();
@@ -44,6 +84,30 @@ export class Hollow {
     this._q = new Quaternion();
     this._s = new Vector3();
     this._e = new Euler();
+    this.refreshKinds();
+  }
+
+  refreshKinds() {
+    const cfg = this.cfg;
+    const set = (k, hp, speed, cd, sxz, sy, eye) => {
+      this.kHp[k] = hp;
+      this.kSpeed[k] = speed;
+      this.kCooldown[k] = cd;
+      this.kSxz[k] = sxz;
+      this.kSy[k] = sy;
+      this.kContact[k] = cfg.hollowContactRange * Math.max(1, sxz);
+      // A dark eye colour (the Brute's coal red) is lifted until it clears the bloom threshold
+      // like the others, so every kind's eyes have their small halo.
+      _c.set(eye);
+      const lum = 0.2126 * _c.r + 0.7152 * _c.g + 0.0722 * _c.b;
+      const gain = Math.max(1, 0.42 / Math.max(0.02, lum));
+      this.eyeRGB[k * 3] = _c.r * gain;
+      this.eyeRGB[k * 3 + 1] = _c.g * gain;
+      this.eyeRGB[k * 3 + 2] = _c.b * gain;
+    };
+    set(SHAMBLER, cfg.hollowHealth, cfg.hollowSpeed, cfg.hollowContactCooldown, 1, 1, cfg.hollowEyeColor);
+    set(RUNNER, cfg.runnerHealth, cfg.runnerSpeed, cfg.runnerContactCooldown, cfg.runnerScaleXZ, cfg.runnerScaleY, cfg.runnerEyeColor);
+    set(BRUTE, cfg.bruteHealth, cfg.bruteSpeed, cfg.bruteContactCooldown, cfg.bruteScale, cfg.bruteScale, cfg.bruteEyeColor);
   }
 
   // Slots in use, alive or dissolving.
@@ -51,22 +115,29 @@ export class Hollow {
     return this.capacity - this.freeTop;
   }
 
-  spawn(x, z, faceX, faceZ) {
+  spawn(x, z, faceX, faceZ, kind = SHAMBLER) {
     if (this.freeTop === 0) return -1;
     const cfg = this.cfg;
     const i = this.free[--this.freeTop];
     this.state[i] = ALIVE;
+    this.kind[i] = kind;
     this.x[i] = x;
     this.z[i] = z;
     this.vx[i] = 0;
     this.vz[i] = 0;
-    this.hp[i] = cfg.hollowHealth;
+    this.hp[i] = this.kHp[kind];
     this.scale[i] = lerp(cfg.hollowMinScale, cfg.hollowMaxScale, Math.random());
     this.phase[i] = Math.random() * 6.283;
     this.wander[i] = Math.random() * 6.283;
     this.yaw[i] = Math.atan2(faceX - x, faceZ - z);
     this.hit[i] = 0;
     this.dissolve[i] = 0;
+    this.ignite[i] = 0;
+    this.stun[i] = 0;
+    this.frost[i] = 0;
+    this.kt[i] = 0;
+    this.lungeCd[i] = cfg.runnerLungeEvery * (0.4 + Math.random() * 0.6);
+    this.lungeT[i] = 0;
     this.alive++;
     return i;
   }
@@ -90,24 +161,116 @@ export class Hollow {
   clear() {
     for (let i = 0; i < this.capacity; i++) if (this.state[i] !== FREE) this.release(i);
     this.alive = 0;
+    this.burnCount = 0;
+    this.decoy = false;
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
   }
 
-  // One fixed step: steering with separation on the grid, contact damage, burning, dissolving.
+  clearBurners() {
+    this.burnCount = 0;
+  }
+
+  // Something that burns every skelm within r of it this step, at dps.
+  addBurner(x, z, r, dps) {
+    const b = this.burnCount;
+    if (b >= BURNERS) return;
+    this.burnX[b] = x;
+    this.burnZ[b] = z;
+    this.burnR2[b] = r * r;
+    this.burnDps[b] = dps;
+    this.burnCount = b + 1;
+  }
+
+  // Begins the dissolve and tells the game. Safe to call once per skelm.
+  kill(i) {
+    if (this.state[i] !== ALIVE) return;
+    this.state[i] = DYING;
+    this.dissolve[i] = 0;
+    this.alive--;
+    const k = this.kind[i];
+    if (this.onDeath) this.onDeath(this.x[i], this.z[i], this.scale[i] * this.kSy[k], k, this.frost[i] > 0);
+  }
+
+  // Wildfire: everything inside the circle is alight at once.
+  igniteWithin(cx, cz, r) {
+    const r2 = r * r;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const dx = this.x[i] - cx, dz = this.z[i] - cz;
+      if (dx * dx + dz * dz < r2) this.ignite[i] = 1;
+    }
+  }
+
+  // Frost: everything inside stands frozen for time seconds.
+  freeze(cx, cz, r, time) {
+    const r2 = r * r;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const dx = this.x[i] - cx, dz = this.z[i] - cz;
+      if (dx * dx + dz * dz >= r2) continue;
+      this.frost[i] = time;
+      this.stun[i] = Math.max(this.stun[i], time);
+      this.lungeT[i] = 0;
+      this.vx[i] = 0;
+      this.vz[i] = 0;
+    }
+  }
+
+  // Throws everything inside the circle dist metres outward over time seconds. With stunTime
+  // they then stand stunned; with killRunners the Runners among them die outright.
+  blast(cx, cz, r, dist, time, stunTime, killRunners) {
+    const r2 = r * r;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const dx = this.x[i] - cx, dz = this.z[i] - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r2) continue;
+      if (killRunners && this.kind[i] === RUNNER) {
+        this.kill(i);
+        continue;
+      }
+      const d = Math.sqrt(d2) + 1e-4;
+      this.kx[i] = ((dx / d) * dist) / time;
+      this.kz[i] = ((dz / d) * dist) / time;
+      this.kt[i] = time;
+      this.lungeT[i] = 0;
+      if (stunTime > 0) this.stun[i] = Math.max(this.stun[i], stunTime);
+    }
+  }
+
+  // Burns away everything inside the circle (Second Wind, the wisp's burst).
+  burnWithin(cx, cz, r) {
+    const r2 = r * r;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const dx = this.x[i] - cx, dz = this.z[i] - cz;
+      if (dx * dx + dz * dz < r2) this.kill(i);
+    }
+  }
+
+  // One fixed step: steering with separation on the grid, lunges, throws, contact, burning,
+  // dissolving.
   step(dt, time, player, lantern) {
     const cfg = this.cfg;
     const n = this.capacity;
-    const { x, z, vx, vz, hp, state, hit, wander, yaw, dissolve, grid } = this;
+    const { x, z, vx, vz, hp, state, hit, wander, yaw, dissolve, grid, kind, ignite, stun, frost, kx, kz, kt, lungeCd, lungeT, lx, lz } = this;
+    const { kSpeed, kCooldown, kContact, burnX, burnZ, burnR2, burnDps } = this;
     const px = player.pos.x, pz = player.pos.z;
-    const lx = lantern.worldPos.x, lz = lantern.worldPos.z;
+    const decoy = this.decoy;
+    const tx = decoy ? this.targetX : px, tz = decoy ? this.targetZ : pz;
+    const lnx = lantern.worldPos.x, lnz = lantern.worldPos.z;
     const hunt = this.mode === 'hunt';
     const flee = this.mode === 'flee';
     const still = this.mode === 'still';
+    const active = hunt || flee;
+    const contactOn = this.contactOn && hunt && player.alive;
     const sepR = cfg.hollowSeparation, sepR2 = sepR * sepR, sepK = cfg.hollowSeparationForce;
-    const drift = cfg.hollowDrift, speed = cfg.hollowSpeed, wrate = cfg.hollowWanderRate;
-    const titleR = cfg.hollowTitleRadius, contact = cfg.hollowContactRange, radius = cfg.lanternRadius;
-    const shedRate = cfg.hollowShedRate;
+    const drift = cfg.hollowDrift, wrate = cfg.hollowWanderRate, titleR = cfg.hollowTitleRadius;
+    const shedRate = cfg.hollowShedRate, igniteRate = dt / Math.max(0.05, cfg.igniteTime);
+    const lungeEvery = cfg.runnerLungeEvery, lungeRange = cfg.runnerLungeRange;
+    const lungeTime = cfg.runnerLungeTime, lungeSpeed = cfg.runnerLungeSpeed;
+    const frostBurn = cfg.frostBurn, bc = this.burnCount;
 
     grid.clear();
     for (let i = 0; i < n; i++) if (state[i] === ALIVE) grid.insert(i, x[i], z[i]);
@@ -118,119 +281,182 @@ export class Hollow {
       if (st === DYING) {
         dissolve[i] += dt / cfg.hollowDissolveTime;
         if (dissolve[i] >= 1) this.release(i);
-        else this.writeMatrix(i, time);
+        else this.write(i, time);
         continue;
       }
-      const ix = x[i], iz = z[i];
-      const dx = px - ix, dz = pz - iz;
-      const d = Math.sqrt(dx * dx + dz * dz) + 1e-6;
-      const nx = dx / d, nz = dz / d;
+      const k = kind[i];
+      let ix = x[i], iz = z[i];
       if (hit[i] > 0) hit[i] -= dt;
-      if (!still) {
-        wander[i] += (Math.random() * 2 - 1) * wrate * dt;
-        const wx = Math.cos(wander[i]), wz = Math.sin(wander[i]);
-        // Separation: push away from every neighbour in the 3 by 3 cells around this one.
-        let sx = 0, sz = 0;
-        const cx = grid.cellX(ix), cz = grid.cellZ(iz);
-        for (let oz = -1; oz <= 1; oz++) {
-          for (let ox = -1; ox <= 1; ox++) {
-            for (let j = grid.heads[grid.key(cx + ox, cz + oz)]; j !== -1; j = grid.next[j]) {
-              if (j === i) continue;
-              const ddx = ix - x[j], ddz = iz - z[j];
-              const dd2 = ddx * ddx + ddz * ddz;
-              if (dd2 < sepR2 && dd2 > 1e-6) {
-                const dd = Math.sqrt(dd2);
-                const w = (1 - dd / sepR) / dd;
-                sx += ddx * w;
-                sz += ddz * w;
+      const frozen = frost[i] > 0;
+      if (frozen) frost[i] -= dt;
+      const stunned = stun[i] > 0;
+      if (stunned) stun[i] -= dt;
+      const thrown = kt[i] > 0;
+      if (thrown) {
+        // thrown: it slides along the ground and steers again once it lands
+        const t = Math.min(dt, kt[i]);
+        ix += kx[i] * t;
+        iz += kz[i] * t;
+        kt[i] -= dt;
+        vx[i] = 0;
+        vz[i] = 0;
+      } else if (!still && !stunned && !frozen) {
+        const dx = tx - ix, dz = tz - iz;
+        const d = Math.sqrt(dx * dx + dz * dz) + 1e-6;
+        const nx = dx / d, nz = dz / d;
+        if (lungeT[i] > 0) {
+          // a Runner's lunge: straight along the line it chose, nothing else steers it
+          lungeT[i] -= dt;
+          vx[i] = lx[i] * lungeSpeed;
+          vz[i] = lz[i] * lungeSpeed;
+        } else {
+          wander[i] += (Math.random() * 2 - 1) * wrate * dt;
+          const wx = Math.cos(wander[i]), wz = Math.sin(wander[i]);
+          // Separation: push away from every neighbour in the 3 by 3 cells around this one.
+          let sx = 0, sz = 0;
+          const cx = grid.cellX(ix), cz = grid.cellZ(iz);
+          for (let oz = -1; oz <= 1; oz++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              for (let j = grid.heads[grid.key(cx + ox, cz + oz)]; j !== -1; j = grid.next[j]) {
+                if (j === i) continue;
+                const ddx = ix - x[j], ddz = iz - z[j];
+                const dd2 = ddx * ddx + ddz * ddz;
+                if (dd2 < sepR2 && dd2 > 1e-6) {
+                  const dd = Math.sqrt(dd2);
+                  const w = (1 - dd / sepR) / dd;
+                  sx += ddx * w;
+                  sz += ddz * w;
+                }
               }
             }
           }
+          let ax, az, sp;
+          if (hunt) {
+            ax = nx + drift * wx + sepK * sx;
+            az = nz + drift * wz + sepK * sz;
+            sp = kSpeed[k];
+          } else if (flee) {
+            // away from the player, whatever else is out there
+            const fx = px - ix, fz = pz - iz;
+            const fd = Math.sqrt(fx * fx + fz * fz) + 1e-6;
+            ax = -fx / fd + 0.4 * wx + sepK * sx;
+            az = -fz / fd + 0.4 * wz + sepK * sz;
+            sp = kSpeed[k] * 0.55;
+          } else {
+            const pull = Math.max(-1, Math.min(1, (d - titleR) * 0.6));
+            ax = nx * pull + 0.5 * wx + sepK * sx;
+            az = nz * pull + 0.5 * wz + sepK * sz;
+            sp = kSpeed[k] * 0.3;
+          }
+          const al = Math.sqrt(ax * ax + az * az) + 1e-6;
+          const kk = Math.min(1, dt * 6);
+          vx[i] += ((ax / al) * sp - vx[i]) * kk;
+          vz[i] += ((az / al) * sp - vz[i]) * kk;
+          if (k === RUNNER && hunt) {
+            lungeCd[i] -= dt;
+            if (lungeCd[i] <= 0 && d < lungeRange) {
+              lungeCd[i] = lungeEvery;
+              lungeT[i] = lungeTime;
+              lx[i] = nx;
+              lz[i] = nz;
+            }
+          }
         }
-        let ax, az, sp;
-        if (hunt) {
-          ax = nx + drift * wx + sepK * sx;
-          az = nz + drift * wz + sepK * sz;
-          sp = speed;
-        } else if (flee) {
-          ax = -nx + 0.4 * wx + sepK * sx;
-          az = -nz + 0.4 * wz + sepK * sz;
-          sp = speed * 0.55;
-        } else {
-          const pull = Math.max(-1, Math.min(1, (d - titleR) * 0.6));
-          ax = nx * pull + 0.5 * wx + sepK * sx;
-          az = nz * pull + 0.5 * wz + sepK * sz;
-          sp = speed * 0.3;
-        }
-        const al = Math.sqrt(ax * ax + az * az) + 1e-6;
-        const k = Math.min(1, dt * 6);
-        vx[i] += ((ax / al) * sp - vx[i]) * k;
-        vz[i] += ((az / al) * sp - vz[i]) * k;
-        let nxp = ix + vx[i] * dt, nzp = iz + vz[i] * dt;
-        const ex = px - nxp, ez = pz - nzp;
-        const ed = Math.sqrt(ex * ex + ez * ez) + 1e-6;
-        if (hunt && ed < contact) {
-          nxp = px - (ex / ed) * contact;
-          nzp = pz - (ez / ed) * contact;
-        }
-        x[i] = nxp;
-        z[i] = nzp;
+        ix += vx[i] * dt;
+        iz += vz[i] * dt;
         yaw[i] = dampAngle(yaw[i], Math.atan2(nx, nz), 6, dt);
-        if (hunt && ed <= contact + 0.05 && hit[i] <= 0 && player.alive) {
-          hit[i] = cfg.hollowContactCooldown;
-          if (this.onHit) this.onHit(i);
+      }
+      // Never inside the player, whoever moved; touching hurts.
+      if (active) {
+        const ex = px - ix, ez = pz - iz;
+        const ed = Math.sqrt(ex * ex + ez * ez) + 1e-6;
+        const cr = kContact[k];
+        if (ed < cr) {
+          ix = px - (ex / ed) * cr;
+          iz = pz - (ez / ed) * cr;
+        }
+        if (contactOn && ed <= cr + 0.05 && hit[i] <= 0 && !frozen && !stunned && !thrown) {
+          hit[i] = kCooldown[k];
+          if (this.onHit) this.onHit(k, ix, iz);
         }
       }
-      const ldx = x[i] - lx, ldz = z[i] - lz;
-      const ld = Math.sqrt(ldx * ldx + ldz * ldz);
-      const dps = lantern.damageAt(ld);
-      if (dps > 0 && (hunt || flee)) {
-        hp[i] -= dps * dt;
-        const inLight = 1 - ld / radius;
-        if (this.onShed && Math.random() < inLight * shedRate * dt) {
-          this.onShed(x[i] + (Math.random() - 0.5) * 0.5, 0.4 + Math.random() * 1.6 * this.scale[i], z[i] + (Math.random() - 0.5) * 0.5);
-        }
-        if (hp[i] <= 0) {
-          state[i] = DYING;
-          dissolve[i] = 0;
-          this.alive--;
-          if (this.onDeath) this.onDeath(x[i], z[i], this.scale[i]);
+      x[i] = ix;
+      z[i] = iz;
+      // Burning: the lantern, and whatever else is alight nearby.
+      let dps = 0;
+      if (active) {
+        const ldx = ix - lnx, ldz = iz - lnz;
+        dps = lantern.damageAt(Math.sqrt(ldx * ldx + ldz * ldz));
+        for (let b = 0; b < bc; b++) {
+          const bx = ix - burnX[b], bz = iz - burnZ[b];
+          if (bx * bx + bz * bz < burnR2[b]) dps += burnDps[b];
         }
       }
-      this.writeMatrix(i, time);
+      if (dps > 0) {
+        if (ignite[i] <= 0 && this.onIgnite) this.onIgnite(k);
+        ignite[i] = Math.min(1, ignite[i] + igniteRate);
+        hp[i] -= dps * (frozen ? frostBurn : 1) * dt;
+        if (this.onShed && Math.random() < (0.3 + ignite[i]) * shedRate * dt) {
+          this.onShed(ix + (Math.random() - 0.5) * 0.5, 0.4 + Math.random() * 1.6 * this.scale[i] * this.kSy[k], iz + (Math.random() - 0.5) * 0.5);
+        }
+        if (hp[i] <= 0) this.kill(i);
+      } else if (ignite[i] > 0) {
+        ignite[i] = Math.max(0, ignite[i] - dt * 1.5);
+      }
+      this.write(i, time);
     }
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
+    this.bodies.instanceColor.needsUpdate = true;
+    this.eyes.instanceColor.needsUpdate = true;
   }
 
-  // Every rendered frame: the sway clock and the slight flicker of every eye.
-  update(time) {
+  // Every rendered frame: the sway clock, the lantern's reach, the slight flicker of every eye.
+  update(time, radius) {
     const cfg = this.cfg;
-    this.bodies.material.uniforms.uTime.value = time;
-    this.bodies.material.uniforms.uRadius.value = cfg.lanternRadius;
+    const u = this.bodies.material.uniforms;
+    u.uTime.value = time;
+    u.uRadius.value = radius;
     const f = 1 + 0.08 * Math.sin(time * 11.3) * Math.sin(time * 3.7 + 1.1) + 0.04 * Math.sin(time * 23.1);
-    this.eyes.material.color.set(cfg.hollowEyeColor).multiplyScalar(cfg.hollowEyeIntensity * f);
+    this.eyes.material.color.setScalar(cfg.hollowEyeIntensity * f);
   }
 
-  // Position, facing, bob and lean, and the dissolve shrink, into both instanced meshes.
-  writeMatrix(i, time) {
+  // One instance into both meshes: position, facing, bob and lean, the kind's proportions and
+  // the dissolve shrink in the matrix; heat and frost for the body and the eye colour (dimmed
+  // while frozen or stunned) in the instance colours.
+  write(i, time) {
+    const k = this.kind[i];
     const s0 = this.scale[i];
-    const ph = time * 2.6 + this.phase[i];
+    const held = this.frost[i] > 0 || this.stun[i] > 0;
+    const ph = (held ? 0 : time * 2.6) + this.phase[i];
     let s = s0;
     let y = Math.sin(ph) * 0.06;
+    let heat = this.ignite[i];
+    const frostAmt = this.frost[i] > 0 ? Math.min(1, this.frost[i] * 2) : 0;
     if (this.state[i] === DYING) {
-      const k = 1 - this.dissolve[i];
-      s = s0 * k * k;
-      y -= (1 - k) * 0.4;
+      const left = 1 - this.dissolve[i];
+      s = s0 * left * left;
+      y -= (1 - left) * 0.4;
+      heat = frostAmt > 0 ? 0 : 1 + this.cfg.deathFlash * left; // the flash, falling as it shrinks
     }
     const lean = 0.12 + Math.sin(ph + 1.3) * 0.05;
     this._e.set(lean, this.yaw[i], 0, 'YXZ');
     this._q.setFromEuler(this._e);
     this._p.set(this.x[i], y, this.z[i]);
-    this._s.set(s, s, s);
+    const sxz = s * this.kSxz[k];
+    this._s.set(sxz, s * this.kSy[k], sxz);
     this._m.compose(this._p, this._q, this._s);
     this.bodies.setMatrixAt(i, this._m);
     this.eyes.setMatrixAt(i, this._m);
+    const j = i * 3;
+    this.bodyCol[j] = heat;
+    this.bodyCol[j + 1] = frostAmt;
+    this.bodyCol[j + 2] = 0;
+    const dim = held ? 0.12 : 1;
+    const e = k * 3;
+    this.eyeCol[j] = this.eyeRGB[e] * dim;
+    this.eyeCol[j + 1] = this.eyeRGB[e + 1] * dim;
+    this.eyeCol[j + 2] = this.eyeRGB[e + 2] * dim;
   }
 
   applyTunables() {
@@ -240,6 +466,9 @@ export class Hollow {
     u.uRimColor.value.set(cfg.hollowRimColor);
     u.uRimStrength.value = cfg.hollowRimStrength;
     u.uWarmStrength.value = cfg.hollowWarmStrength;
+    u.uIgniteGlow.value = cfg.igniteGlow;
+    u.uFrostColor.value.set(cfg.frostColor);
     this.grid.cellSize = cfg.hollowSeparation;
+    this.refreshKinds();
   }
 }

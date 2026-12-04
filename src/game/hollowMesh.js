@@ -24,10 +24,17 @@ function bodyVert(instanced) {
 uniform float uTime;
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
+varying vec3 vInst;
 void main() {
   mat4 im = ${instanced ? 'modelMatrix * instanceMatrix' : 'modelMatrix'};
   vec3 p = position;
   ${instanced ? SWAY : ''}
+  // per instance: r is the heat of a burning body, g how frozen it is
+#ifdef USE_INSTANCING_COLOR
+  vInst = instanceColor;
+#else
+  vInst = vec3(0.0);
+#endif
   vec4 worldPos = im * vec4(p, 1.0);
   vWorldPos = worldPos.xyz;
   vNormalW = normalize(mat3(im) * normal);
@@ -45,10 +52,13 @@ uniform float uRimStrength;
 uniform float uWarmStrength;
 uniform float uTime;
 uniform float uRadius;
+uniform float uIgniteGlow;
+uniform vec3 uFrostColor;
 ${MOON_PARS}
 ${LANTERN_PARS}
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
+varying vec3 vInst;
 void main() {
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(cameraPosition - vWorldPos);
@@ -57,7 +67,7 @@ void main() {
   float d = length(toL);
   float front = max(dot(n, toL / max(d, 0.001)), 0.0);
 #ifdef FIGURE
-  vec3 col = uBodyColor * (moonLight(n) + lanternLight(vWorldPos, n) * 1.4);
+  vec3 col = uBodyColor * (moonLight(n) + lanternLight(vWorldPos, n) * 1.4 + beaconLight(vWorldPos));
   col += uWarmColor * (fres * 0.35 * uLanternPower);
   col += uRimColor * (fres * uRimStrength);
 #else
@@ -65,6 +75,10 @@ void main() {
   float reach = 1.0 - smoothstep(uRadius * 0.3, uRadius * 1.5, d);
   float crackle = 0.85 + 0.15 * sin(uTime * 9.0 + vWorldPos.x * 7.0 + vWorldPos.z * 5.0);
   col += uWarmColor * (reach * (front * 0.8 + fres * 1.2) * uLanternPower * uWarmStrength * crackle);
+  // alight: the whole body glows from within, brightest at its edges, and flashes as it dies
+  col += uWarmColor * (vInst.r * uIgniteGlow * (0.35 + 0.65 * fres) * crackle);
+  // frozen: a pale tint over everything
+  col = mix(col, uFrostColor * (0.16 + 0.6 * fres), clamp(vInst.g, 0.0, 1.0));
 #endif
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
@@ -149,6 +163,8 @@ function shadeUniforms(cfg, lightU, body) {
     uRimStrength: { value: cfg.hollowRimStrength },
     uWarmStrength: { value: cfg.hollowWarmStrength },
     uRadius: { value: cfg.lanternRadius },
+    uIgniteGlow: { value: cfg.igniteGlow },
+    uFrostColor: { value: new Color(cfg.frostColor) },
     uTime: { value: 0 },
   }, lightU]);
   for (const k of Object.keys(lightU)) uniforms[k] = lightU[k]; // share the light, do not copy it
@@ -176,21 +192,28 @@ export function createFigureMaterial(cfg, lightU) {
   return mat;
 }
 
+// The eyes take their colour per instance (each kind has its own); the material carries only
+// the shared brightness and flicker.
 export function createEyeMaterial(cfg) {
   const mat = new MeshBasicMaterial();
-  mat.color.set(cfg.hollowEyeColor).multiplyScalar(cfg.hollowEyeIntensity);
+  mat.color.setScalar(cfg.hollowEyeIntensity);
   return mat;
 }
 
 // Both instanced meshes, every instance hidden, culling off so they never vanish as a whole.
+// Both carry an instance colour from the start, so their programs are built with it: the eyes
+// as a colour, the bodies as two numbers (heat and frost) the body shader reads.
 export function createHollowMeshes(cfg, lightU, count) {
   const bodies = new InstancedMesh(buildHollowBody(), createBodyMaterial(cfg, lightU), count);
   const eyes = new InstancedMesh(buildHollowEyes(cfg.hollowEyeRadius), createEyeMaterial(cfg), count);
   bodies.frustumCulled = false;
   eyes.frustumCulled = false;
+  const black = new Color(0, 0, 0);
   for (let i = 0; i < count; i++) {
     bodies.setMatrixAt(i, HIDDEN);
     eyes.setMatrixAt(i, HIDDEN);
+    bodies.setColorAt(i, black);
+    eyes.setColorAt(i, black);
   }
   return { bodies, eyes };
 }

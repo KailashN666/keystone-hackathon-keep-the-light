@@ -1,6 +1,8 @@
 import { CONFIG } from './config.js';
 
-// With ?debug in the URL: fps, Hollow alive, draw calls, a spawn button and every tunable as a live input.
+// With ?debug in the URL: fps, skelms alive, draw calls, the adaptive quality steps taken, a spawn
+// button and every tunable as a live input. The inputs edit the base config; the run's upgrades
+// are applied on top of it, so the numbers here are always the base ones.
 export class Debug {
   constructor(game, root) {
     this.game = game;
@@ -44,7 +46,7 @@ export class Debug {
   }
 
   // Called after every rendered frame; the renderer's info is reset by the game once a frame.
-  frame(dt, renderer, hollow) {
+  frame(dt, renderer, hollow, game) {
     this.frames++;
     this.elapsed += dt;
     if (this.elapsed < 0.5) return;
@@ -52,6 +54,7 @@ export class Debug {
     this.frames = 0;
     this.elapsed = 0;
     const info = renderer.info.render;
-    this.stats.textContent = `fps ${fps.toFixed(0)}\nhollow ${hollow.alive} alive, ${hollow.count} slots\ndraw calls ${info.calls}\ntriangles ${info.triangles}`;
+    const quality = game.qualityLog.length ? game.qualityLog.join('\n') : 'quality full';
+    this.stats.textContent = `fps ${fps.toFixed(0)}\nskelms ${hollow.alive} alive, ${hollow.count} slots\ndraw calls ${info.calls}\ntriangles ${info.triangles}\nlevel ${game.level}, oil ${game.oil.toFixed(0)}, pixel ratio ${game.pixelRatio}\n${quality}`;
   }
 }

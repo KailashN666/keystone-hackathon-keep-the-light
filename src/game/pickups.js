@@ -3,7 +3,8 @@ import { createEmberMaterial } from './particles.js';
 
 const FREE = 0, RESTING = 1, PULLED = 2;
 
-// Embers left on the ground by the dead. They rest and pulse, then drift to the player when close.
+// Embers left on the ground by the dead. They rest and pulse; within the pull radius they fly to
+// the player, leaving a short trail, and are counted: embers are the experience of a run.
 export class Pickups {
   constructor(scene, cfg) {
     this.cfg = cfg;
@@ -44,11 +45,13 @@ export class Pickups {
     this.phase[i] = Math.random() * 6.283;
   }
 
-  step(dt, time, playerPos, onCollect) {
+  // onCollect() once per ember that arrives; onTrail(x, y, z) along the flight of each.
+  step(dt, time, playerPos, onCollect, onTrail) {
     const cfg = this.cfg;
     const { x, z, state, pos, data, phase } = this;
     const px = playerPos.x, pz = playerPos.z;
     const pull = cfg.emberPullRadius, speed = cfg.emberPullSpeed * dt, collect = cfg.emberCollectRadius;
+    const trailChance = speed / 0.22; // about one spark every 22 cm flown, whatever the time scale
     for (let i = 0; i < this.capacity; i++) {
       if (state[i] === FREE) continue;
       const k = i * 3;
@@ -57,6 +60,7 @@ export class Pickups {
       if (state[i] === RESTING && d < pull) state[i] = PULLED;
       if (state[i] === PULLED) {
         if (d <= Math.max(speed, collect)) {
+          // freed before the count goes up: an ember is collected once
           state[i] = FREE;
           this.count--;
           pos[k + 1] = -1000;
@@ -66,14 +70,15 @@ export class Pickups {
         }
         x[i] += (dx / d) * speed;
         z[i] += (dz / d) * speed;
+        if (onTrail && Math.random() < trailChance) onTrail(x[i], 0.6, z[i]);
       }
       const pulled = state[i] === PULLED;
       pos[k] = x[i];
       pos[k + 1] = pulled ? 0.6 : 0.18 + Math.sin(time * 3 + phase[i]) * 0.05;
       pos[k + 2] = z[i];
-      data[k] = pulled ? 0.16 : 0.12;
-      data[k + 1] = 0.7 + 0.3 * Math.sin(time * 5 + phase[i]);
-      data[k + 2] = 0.7;
+      data[k] = pulled ? 0.18 : 0.12;
+      data[k + 1] = pulled ? 1 : 0.7 + 0.3 * Math.sin(time * 5 + phase[i]);
+      data[k + 2] = pulled ? 1 : 0.7;
     }
     this.posAttr.needsUpdate = true;
     this.dataAttr.needsUpdate = true;

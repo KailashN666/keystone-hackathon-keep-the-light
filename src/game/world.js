@@ -120,7 +120,7 @@ void main() {
   vec3 albedo = tile * mix(0.55, 1.25, macro) * mix(0.8, 1.15, macro2);
   albedo = mix(albedo, albedo * vec3(1.05, 0.85, 0.7), 1.0 - smoothstep(0.3, 0.6, macro));
   vec3 n = vec3(0.0, 1.0, 0.0);
-  vec3 col = albedo * (moonLight(n) + lanternLight(vWorldPos, n));
+  vec3 col = albedo * (moonLight(n) + lanternLight(vWorldPos, n) + beaconLight(vWorldPos));
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
 }`;
@@ -365,6 +365,13 @@ export class World {
       this.skyMat.uniforms.uLightning.value = 0;
       this.fog.color.copy(this.horizonBase);
     }
+  }
+
+  // The Swell: cloud over the moon and thicker mist, as multiples of the config values.
+  setNight(moonScale, mistScale) {
+    const cfg = this.cfg;
+    this.moonLight.intensity = cfg.moonLightIntensity * moonScale;
+    for (const plane of this.mist) plane.material.opacity = Math.min(1, cfg.mistOpacity * mistScale);
   }
 
   strike() {

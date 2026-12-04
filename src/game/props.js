@@ -13,7 +13,7 @@ const _s = new Vector3();
 const _e = new Euler();
 const TOWER_HEIGHT = 10;
 const CAP = { pumps: 10, aloes: 180, trees: 70, walls: 120 };
-const HOUSE = { x: -7, z: 40, yaw: 0.2 };
+export const HOUSE = { x: -7, z: 40, yaw: 0.2 };
 
 // Scale, rotate (Euler, given order) and translate a fresh geometry in place.
 function placed(geo, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1, order = 'XYZ') {

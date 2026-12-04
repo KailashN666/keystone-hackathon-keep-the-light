@@ -2,9 +2,14 @@
 
 ## 1. The game
 
-Keep the last lantern lit through one night on the veld. The Hollow, shadow things with ember eyes,
-pour out of the dark; light burns them. Survive until dawn, five minutes, and the sun rises; let the
-light go out and the night takes you.
+Keep the last lantern lit through one night on the veld. Escape the skelms. Skelms (one skelm, many
+skelms: a word for rascals) are shadow things with ember eyes that pour out of the dark; light burns
+them. The lantern burns oil, the embers of the burnt make you stronger, old lamp posts can be lit
+along the way and now and then a power lies glinting in the grass. Survive until dawn, five minutes,
+and the sun rises; let the light go out, or let them take you, and the night ends there.
+
+The code calls the Skelms `hollow` (`hollow.js`, `hollowMesh.js`, the `hollow*` tunables); only the
+player and this document say Skelm.
 
 ### Controls
 
@@ -14,8 +19,9 @@ light go out and the night takes you.
   page; every key is released when the window loses focus, so nothing sticks.
 - Hold the mouse button or a finger anywhere and the figure walks toward the pointer. Release to stop.
 - No aiming and no attack button: the lantern burns whatever enters its light, hotter near the centre.
+- An upgrade card is chosen by click or tap, or with 1, 2, 3.
 - Space pauses. Escape pauses too, and so does a small pause button at the top right for phones.
-  A tab in the background pauses the game on its own.
+  A tab in the background pauses the game on its own. Nothing pauses while the cards are up.
 - Enter or Space begins from the title and plays again from the end screens.
 - The title screen says "click or tap to begin" and, smaller, "arrows or hold the mouse to walk".
 
@@ -24,61 +30,175 @@ light go out and the night takes you.
 On begin the title fades over 0.7 s while the camera sweeps up from the poster view to the play view.
 One line sits in the lower third for four seconds, "Hold to walk. Keep the lantern lit until dawn.",
 then fades; the top bar fades in with it and the clock ticks from the first second. The fourteen
-Hollow of the title crowd do not rush: for the first three seconds they back away from the light,
+skelms of the title crowd do not rush: for the first three seconds they back away from the light,
 then they hunt. "Again" from an end screen goes straight back into play without the line.
 
 ### The player
 
 A lone figure in a long coat and a hat, the lantern held out in front in the right hand. 100 health,
 no regeneration. Walk speed 5 m/s. The figure turns to face the direction of travel; the lantern swings
-with it, so the light always sits a little ahead. The coat is a dark brown lit by the moon and by the
-figure's own lantern, with a warm rim at its edges, so it reads as a figure and not a cutout.
+with it, so the light always sits a little ahead. The coat is a dark brown lit by the moon, by the
+figure's own lantern and by any lit beacon, with a warm rim at its edges.
 
 ### The lantern
 
 Warm amber light, radius 4 m. Damage per second inside it: 25 at the centre falling linearly to 10 at
 the edge. It flickers softly all the time, dims for a moment when the player is hit, and goes out when
-the player dies. Its pool on the ground is computed in the ground and grass shaders: a hot core under
-the lantern, a soft inverse square falloff, clearly lit to about 4 m and gone by 6 m, so the burning
-radius is roughly where the light gets dim. A point light carries the same warmth onto the props and
-the mist, an additive glow sits in the air around the cage, a faint disc fills the ground, and the small
-flame in the cage is bright enough to bloom.
+the run ends. Its pool on the ground is computed in the ground and grass shaders from the lantern's
+own position, taken again every frame and never smoothed: a hot core under the lantern, a soft
+inverse square falloff, clearly lit to about 4 m and gone by 6 m. The pool keeps that shape as the
+light grows or shrinks (upgrades, oil, powers). Grass inside the pool is lit on its faces, the normal
+taken as facing the lantern, so the pool reads as light on grass. A point light carries the same
+warmth onto the props and the mist, an additive glow sits in the air around the cage, a faint disc
+fills the ground, and the small flame in the cage is bright enough to bloom. The dust in the glow is
+shown only where the light falls on it, and the sparks born in the light are born a little ahead of a
+runner, so the light's body stays on the lantern.
 
-### The Hollow
+The lantern also speaks: the flame flares when a can of oil is poured in, when a beacon catches, and
+on a kill streak. Five kills within four seconds make the flame flare and the light swell by 20
+percent for a second. That feedback is never text.
 
-This run one kind, the Shambler. 30 health, speed 2.2 m/s, a little random drift mixed into the chase,
-and a soft separation from each other (found on a uniform grid) so they flow around the light instead of
-stacking. A tall stooped shade a little taller than the player: a ragged hem that hovers a hand above
-the ground, narrow hips, rounded shoulders, a small head sunk forward, two long thin arms hanging to
-the knees. It sways slowly and wobbles faintly like smoke, each one to its own phase. Near black, with
-a faint cold rim from the moon and, inside the lantern's reach, a strong warm light from the lantern's
-side; the two eyes are pinpricks of ember just above the bloom threshold, flickering slightly, so they
-read as points with a small halo and fade into the fog with distance. Burning Hollow shed embers.
-Touching the player costs 6 health, then that Hollow waits 0.8 s before it can hurt again. They never
-walk through the player.
+### Skelms
 
-Death: a Hollow dissolves, shrinking away over 0.4 s in a burst of 20 to 40 embers that rise and fade,
-and leaves one ember on the ground. Ground embers rest and pulse; within 1.5 m of the player they drift
-to the figure and are counted on the HUD. They do nothing more yet.
+They spawn on a ring around the player and hunt. All kinds share one body: a tall stooped shade, a
+ragged hem that hovers a hand above the ground, narrow hips, rounded shoulders, a small head sunk
+forward, two long thin arms hanging to the knees, near black with a faint cold rim from the moon. They
+sway and wobble like smoke. A kind is a scale, an eye colour and a row of numbers.
 
-### Spawning and the night
+| Kind | From | Look | Health | Speed | Touch | Cooldown | What it does |
+|---|---|---|---|---|---|---|---|
+| Shambler | 0:00 | stooped, ember eyes `#ff8a2a` | 30 | 2.2 m/s | 6 | 0.8 s | walks at you, a little drift in its step |
+| Runner | 1:00 | thin and tall (0.7 across, 1.1 up), pale eyes `#ffd9a0` | 12 | 3.4 m/s | 5 | 0.6 s | comes in packs of four; every 3 s within 14 m it lunges for 1.2 s at 6.5 m/s, straight at where you were |
+| Brute | 2:00 | broad and hunched (1.6 times the size), coal red eyes `#ff3a1a` | 180 | 1.6 m/s | 14 | 1.2 s | shoves you 2.5 m away over 0.3 s on contact; leaves 5 embers |
 
-Hollow spawn on a ring around the player, 24 m out and pushed further out in 5 m steps until the point
-is just outside the camera's view. For the first 20 seconds the rate is 0.4 a second, so the first
-minute teaches instead of kills; then the curve: 1 a second at 0:00 rising linearly to 6 a second at
-5:00. Never more than 350 alive. Reaching 5:00 ends the run as a win with a plain dawn screen and the
-stats; the real dawn sequence comes later. Balance proper is a later run; these are the design's
-second guess.
+They push each other apart (a uniform grid finds neighbours) so they flow around the light instead of
+stacking, and they are never inside the player: whoever moved, a skelm is kept at arm's length every
+step, which is also why a shove can never end inside a Brute.
+
+Burning is legible. A skelm inside the light ignites: over 0.6 s its whole body rises to a warm glow,
+brightest at its edges, and it sheds flame coloured embers (up to 5 a second). When its health is gone
+it flashes brighter for an instant, shrinks away over 0.4 s in a burst of 20 to 40 embers and leaves
+an ember on the ground. Out of the light the glow dies back.
+
+### Spawning, the phases and the night
+
+Skelms spawn on a ring 24 m out, pushed further out in 5 m steps until the point is just outside the
+camera's view. While the player moves faster than 1 m/s, 65 percent of spawns land within 50 degrees
+of the direction of travel and the rest anywhere on the ring; standing still, anywhere. Running in a
+straight line runs into them.
+
+For the first 20 seconds the rate is 0.4 a second; then 1 a second at 0:00 rising linearly to 6 a
+second at 5:00. Never more than 350 alive.
+
+| Phase | From | What changes | Announced as |
+|---|---|---|---|
+| Shamblers | 0:00 | only Shamblers | "Shamblers. Stooped shades with ember eyes." |
+| Runners | 1:00 | one spawn in ten is a pack of four Runners | "Runners. Thin shapes with pale eyes, never alone." |
+| Brutes | 2:00 | one Brute per eight spawns, rising to one per four by 5:00 | "Brutes. Broad and hunched, eyes like coals." |
+| The Swell | 3:00 | the spawn rate times 1.5 for the rest of the night, a Runner pack one spawn in seven, the mist half as thick again, the moon 40 percent dimmer under cloud | "The Swell." |
+
+Each line appears once, the first time, in the intro line's place and style, held 3.5 s; the first
+comes when the intro line has gone. They say how a kind looks, never what it does. The lines and the
+mix are in the config.
+
+Reaching 5:00 ends the run as a win with a plain dawn screen and the stats.
+
+### Embers and levels
+
+Embers are the experience of a run. An ember on the ground rests and pulses; within 1.5 m of the
+player it flies to the figure with a short trail, and the ember count on the HUD pulses once. A level
+bar sits under the clock. Level 2 costs 10 embers and each next level 1.35 times the last, rounded:
+10, 14, 19, 26, 35, 47, 63, 85, 115.
+
+On a level up the simulation slows to a twentieth of its speed (one multiplier on the fixed step: the
+cards, the HUD and the camera run on real time, the flicker and the particles slow with the world),
+nothing can hurt, the frame loses most of its colour and three cards fade in, a name and a line each.
+One is chosen by click or tap, or 1, 2, 3; then the world snaps back over 0.3 s. The three are drawn
+without repeats from the ranks still open.
+
+| Upgrade | Ranks | Each rank |
+|---|---|---|
+| Brighter | 4 | light radius +15 percent, and the oil burns 10 percent faster |
+| Hotter | 4 | lantern damage +25 percent |
+| Vigour | 4 | max health +25, and 25 healed on the pick |
+| Swift | 3 | walk speed +10 percent |
+| Draw | 3 | ember pull radius +2 m |
+| Wisps | 3 | one more small flame orbiting at 2.5 m; it burns what it touches at the edge rate |
+| Flare | 3 | every 8 s (6.5, then 5) the lantern bursts to twice its radius for 0.4 s, burning at the centre rate and throwing skelms back 3 m |
+| Afterburn | 2 | a burnt skelm leaves a patch of fire 1.5 m across for 3 s that burns at the edge rate (rank 2: wider and 4.5 s) |
+| Steady Hand | 1 | damage taken minus 30 percent, and nothing shoves you |
+| Second Wind | 1 | once a run, at zero health, the lantern flares, every skelm within 8 m burns and you stand up with a third of your health |
+
+The effects live in one place, `upgrades.js`, which writes the live values the systems read on top of
+the base numbers in the config; `?debug` always shows and edits the base numbers.
+
+### Oil
+
+The lantern burns oil: a tank of 100 that lasts 90 s at the base burn. Below 40 the light's radius and
+brightness fall linearly, to 55 percent at nothing; at nothing the lantern gutters out and the run
+ends. The death screen says "The light went out" either way; its second line says which it was, "The
+oil ran dry." or "The skelms took you.". The oil gauge sits beside the health bar, amber, and pulses
+under 25.
+
+Oil cans: a small dark can with an amber glint that blooms. One appears every 20 s from 0:30, 15 to
+30 m from the player and never inside the light, seven times in ten somewhere behind the direction of
+travel; at most three in the world, and one left 60 m behind is gone. Touched, it gives 40 oil and the
+flame flares. Brighter costs oil, so a wide light is paid for.
+
+### Beacons
+
+Old lamp posts stand in the prop field, in about one cell in nine (cells are 24 m), seeded by the cell
+like everything else there, never within 10 m of the start. Unlit: a dark post with a dead lamp.
+Stand within 2.5 m for 2 s, a thin ring filling around the post, and it lights for the rest of the
+run: the lamp glows and blooms, it throws its own pool on the ground and the grass, and it burns
+skelms within 5 m at the lantern's edge rate. The eight lit beacons nearest the player feed the
+shaders. The HUD counts them, "beacons 3".
+
+### Pickups
+
+Timed powers, touched to use, no inventory. One appears every 45 s from 0:40, 15 to 30 m from the
+player, at most two in the world; each is a glint that blooms in its own colour, and a timer bar under
+the top bar runs while it lasts.
+
+| Pickup | Glint | Lasts | What it does |
+|---|---|---|---|
+| Wildfire | gold | 12 s | the light's radius doubles, everything inside is alight at once, and every skelm flees |
+| Frost | pale blue | 8 s | every skelm within 14 m freezes: still, eyes dim, body pale; the frozen burn at double rate and die in pale shards; a pale disc of frost fades on the ground |
+| Thunder | white | 5 s | a white flash; every skelm within 10 m is thrown back 6 m over 0.4 s and stunned for 5 s, Runners among them die outright; a dark scorch fades over 10 s |
+| Will-o'-the-wisp | green | 10 s | a green light drifts away from the player at 3 m/s and every skelm chases it; then it bursts and burns everything within 4 m of it |
+
+### Events
+
+The game emits named events on a small bus (`events.js`) and listens to none of them: sound attaches
+there without touching gameplay.
+
+| Event | Payload | When |
+|---|---|---|
+| `burn` | `kind` | a skelm ignites |
+| `kill` | `kind`, `x`, `z` | a skelm burns away |
+| `hit` | `kind`, `damage` | the player is touched |
+| `levelup` | `level` | a level is reached |
+| `upgrade` | `id`, `rank` | a card is picked |
+| `pickup` | `which` | `wildfire`, `frost`, `thunder` or `wisp` is touched |
+| `oil` | `oil` | a can is collected |
+| `beacon` | `count` | a beacon is lit |
+| `phase` | `which`, `index` | `shamblers`, `runners`, `brutes`, `swell` |
+| `lowoil` | `oil` | once each time the gauge falls under 25 |
+| `death` | `cause`, `time` | `skelms` or `oil` |
+| `dawn` | `time` | the night is survived |
+
+Kinds are 0 Shambler, 1 Runner, 2 Brute.
 
 ### States
 
-- Title: the world alive behind it, fourteen Hollow drifting at the edge of the light, a low poster
-  camera creeping in slowly. "click or tap to begin", "arrows or hold the mouse to walk".
-- Playing: the HUD shows health, the clock to dawn, embers and kills (burned); the intro line for the
-  first four seconds.
+- Title: the world alive behind it, fourteen skelms drifting at the edge of the light, a low poster
+  camera creeping in slowly. "Keep the last lantern lit through one night on the veld. Escape the
+  skelms.", "click or tap to begin", "arrows or hold the mouse to walk".
+- Playing: the HUD shows health and oil, the clock to dawn with the level bar under it, embers,
+  beacons and kills (burned); the intro line, the announcements, the timer of a power, the cards.
 - Paused.
-- Dead: "The light went out", time survived, burned, embers, "again". The camera sinks back to the
-  poster view while the lantern dies.
+- Dead: "The light went out", the line that says why, time survived, burned, embers, level, beacons,
+  "again". The camera sinks back to the poster view while the lantern dies.
 - Dawn: the same stats under "You kept the light".
 
 Every overlay is HTML over the canvas, sized for a phone.
@@ -86,7 +206,7 @@ Every overlay is HTML over the canvas, sized for a phone.
 ### The look
 
 A night on the Karoo veld that reads as a place. Everything is dark except the light sources; the
-lantern is the only warm light.
+lantern, the beacons and fire are the only warm light.
 
 The sky: a deep indigo dome falling to the fog colour at the horizon, with a slightly lighter band
 just above the horizon so silhouettes have something to stand against, 5200 twinkling stars, nearly
@@ -97,87 +217,103 @@ few frames (switchable in config).
 
 The ground: a dry grass and earth texture at a daylight albedo, straw over red earth with faint
 stones and sparse pale blades, tiled every 9 m under a large variation noise (110 m) that hides the
-tile and makes bare patches, lit in its own shader by the moon (a cold directional light from 30
-degrees up and a dim sky ambient) and by the lantern. Under the moon it is a dark blue grey with
-visible texture; inside the pool it is warm. Over it, about 8000 tufts of dry grass: alpha tested
-crossed quads with a tuft drawn on a canvas, random height, yaw, width and tint, swaying in a wind
-from the vertex shader, lit cool by the moon with lighter tips and warm by the lantern, fogged. The
-field is a grid of 6 m cells around the player, refilled ahead as the player moves and seeded by cell,
-so it never ends and never repeats within view; the tufts shrink toward the field's edge so no line
-shows, bare patches of the ground have fewer tufts, and the count halves on screens under 700 px.
+tile and makes bare patches, lit in its own shader by the moon, the lantern and the beacons. Over it,
+about 6000 tufts of dry grass: alpha tested crossed quads with a tuft drawn on a canvas, random
+height, yaw, width and tint, swaying in a wind from the vertex shader, lit cool by the moon with
+lighter tips and warm on their faces by the lantern and the beacons, fogged. The field is a grid of
+6 m cells around the player, refilled ahead as the player moves and seeded by cell, so it never ends
+and never repeats within view; the count halves on screens under 700 px.
 
 Two layers of low mist, lit like the ground so the lantern warms them, drift slowly on wispy canvas
-noise and read as layers. Dust motes float in the glow. Embers drift up everywhere, most of them
-inside the pool. Linear fog from 22 m to 66 m from the camera, in the colour of the horizon.
+noise. Dust motes float in the glow. Embers drift up everywhere, most of them inside the pool. Linear
+fog from 22 m to 66 m from the camera, in the colour of the horizon.
 
 Props are silhouettes against the sky and in the fog, all built from primitives and all instanced:
-Karoo windpumps (a lattice tower and a bladed wheel that turns slowly), aloes, dead trees, kraals of
-low stone wall. They stand in an endless field of 24 m cells around the player, each cell seeded by
-its coordinates so the same windpump is always on the same rise: most cells hold an aloe or two, a
-third a dead tree, about one in eight a kraal, one in ten a windpump, so three to six silhouettes are
-in the play camera's frame at any time and more in the poster view. The start is a clearing. The two
-windpumps the title camera frames and the one far farmhouse with two warm windows are fixed. The
-windows are fogged like the house, starting bright so they still glow at the title distance; unfogged
-they floated alone as a small pale square once the house had dissolved.
+Karoo windpumps, aloes, dead trees, kraals of low stone wall, and the lamp posts. They stand in an
+endless field of 24 m cells around the player, each cell seeded by its coordinates. The start is a
+clearing. The two windpumps the title camera frames and the one far farmhouse with two warm windows
+are fixed.
 
-Post processing is always on: ACES tone mapping at exposure 1.15 and sRGB output through the
-composer's output pass, bloom with a threshold of 1.0 so only emissives bloom (eyes, embers, moon,
-flame, the windows), a small radius so a pinprick stays a pinprick, then a finishing pass with a
-vignette, fine film grain and a touch of chromatic aberration confined to the outer third of the
-frame, which also carries the red edge pulse on a hit. The pixel ratio is capped at 1.5 and bloom
-runs at half resolution. There are no shadow maps.
+Glints (oil cans, pickups, the glow of lit lamps, wisps, patches of fire) are soft points with a hot
+core, each its own colour, drawn additively in one call so they bloom.
 
-Camera: in play, three quarter top down, 16 m up and 10 m back, looking at a point a little ahead of
-the player in the direction of travel and following with a soft lag; a short shake on damage. On the
-title and the end screens a low poster camera behind and to the side of the figure, with the moon,
-the farmhouse and two windpumps in frame, pushing in slowly. The two poses blend over 1.8 s.
+Post processing is always on: ACES tone mapping at exposure 1.15 and sRGB output, bloom with a
+threshold of 1.0 so only emissives bloom, then a finishing pass with a vignette, fine film grain, a
+touch of chromatic aberration at the frame's edge, the red edge pulse on a hit, the loss of colour
+while the cards are up and the white flash of thunder. There are no shadow maps.
+
+Camera: in play, three quarter top down, 13 m up and 8.5 m back, looking at a point a little ahead of
+the player in the direction of travel and following with a soft lag; a short shake on damage, a
+longer one from a Brute. At least 10 m stays visible either side of the player on narrow screens. On
+the title and the end screens a low poster camera behind and to the side of the figure. The two poses
+blend over 1.8 s.
+
+### Adaptive quality
+
+The pixel ratio is capped at 1.5 and bloom runs at half resolution. A watchdog measures the frame
+rate: an average under 48 fps over three seconds halves the grass (once); under it again in a later
+three seconds, the pixel ratio drops to 1.0 (once); never lower than that. The steps taken are listed
+in the `?debug` panel.
 
 ### Debug
 
-Open the game with `?debug` in the URL for a panel with fps, Hollow alive, draw calls and triangles
-from the renderer, a button that spawns 350 at once, and every tunable as a live input.
+Open the game with `?debug` in the URL for a panel with fps, skelms alive, draw calls and triangles
+from the renderer, the level, the oil, the pixel ratio and the quality steps taken, a button that
+spawns 350 Shamblers at once, and every tunable as a live input (the base numbers).
 
 ## 2. Tunables
 
-Everything lives in `src/game/config.js`, one object with a comment per entry. Hot values (speeds,
-damage, spawn rates, camera offsets, post settings) are read every step or frame; the rest are pushed
-into the live objects when a debug input changes.
+Everything lives in `src/game/config.js`, one object with a comment per entry. Hot values are read
+every step or frame; the rest are pushed into the live objects when a debug input changes. The run's
+upgrades are applied on top at run time and never written back.
 
 - The night: `nightLength`.
+- Text: `textTagline`, `textIntro`, `textDeathSkelms`, `textDeathOil`, the four `announce*` lines,
+  `announceHold`, `announceFirst`.
 - Player: `playerHealth`, `playerSpeed`, `playerTurnRate`, `figureColor`.
 - Lantern: `lanternRadius`, `lanternDamageCentre`, `lanternDamageEdge`, where it is held, the point
-  light (`lanternIntensity`, `lanternDistance`, `lanternDecay`), flicker, the shader pool
-  (`lanternPoolStrength`, `lanternPoolFalloff`, `lanternPoolReach`, `lanternPoolCore`), glow and disc
-  sizes and opacities, `lanternDimOnHit`, colours.
-- Hollow: health, speed, drift and wander, separation radius and force, contact damage, cooldown and
-  range, scale range, dissolve time, shed rate, body and rim colours, `hollowRimStrength`,
-  `hollowWarmStrength`, eye colour, intensity and radius, the title crowd (`hollowTitleCount`,
-  `hollowTitleRadius`), `hollowFleeTime`.
-- Spawning: `spawnGraceTime`, `spawnGraceRate`, `spawnRateStart`, `spawnRateEnd`, `spawnMax`,
-  `spawnRadius`, `spawnRadiusStep`.
-- Embers: pull radius and speed, collect radius, colours and intensity, burst size, ambient and dust
-  rates, `dustSize`.
-- Camera: fov and the minimum half width kept visible on narrow screens, the play offsets and lag,
-  shake, blend time, the title pose and push in.
-- World: fog near and far, sky, horizon band and moon colours, `milkyWay`, moon position and size, the
-  moon light, ambient, star count, ground size, tile and macro repeat, mist, lightning (`lightning`,
-  `lightningMinGap`, `lightningMaxGap`), prop colour, cell, field and density, window colour and
-  intensity, windpump spin.
+  light, flicker, the shader pool (`lanternPoolStrength`, `lanternPoolFalloff`, `lanternPoolReach`,
+  `lanternPoolCore`), `grassLanternLow` and `grassLanternTip` (the light on a blade), glow and disc,
+  `lanternDimOnHit`, colours.
+- Skelms: the Shambler's `hollow*` entries (health, speed, drift, separation, contact, scale,
+  dissolve, shed rate, colours, eyes, the title crowd, `hollowFleeTime`); `runner*`; `brute*`;
+  `swell*`.
+- Spawning: the grace, `spawnRateStart`, `spawnRateEnd`, `spawnMax`, `spawnRadius`, `spawnRadiusStep`,
+  `spawnBias`, `spawnBiasArc`, `spawnBiasSpeed`; the mix: `runnerFrom`, `runnerPackSize`,
+  `runnerPackChance`, `runnerPackChanceSwell`, `bruteFrom`, `bruteEveryStart`, `bruteEveryEnd`,
+  `swellFrom`, `swellRate`, `swellMist`, `swellMoon`.
+- Burning: `igniteTime`, `igniteGlow`, `deathFlash`, `frostBurn`, the streak (`streakKills`,
+  `streakWindow`, `streakSwell`, `streakTime`).
+- Embers and levels: pull radius and speed, collect radius, colours, burst size, ambient and dust
+  rates; `levels`, `levelFirst`, `levelGrowth`, `levelTimeScale`, `levelSnapBack`, `levelDesaturate`.
+- Upgrades: `upBrighter`, `upBrighterOil`, `upHotter`, `upVigour`, `upSwift`, `upDraw`, `wisp*`,
+  `flare*`, `afterburn*`, `upSteady`, `secondWind*`.
+- Oil: `oil`, `oilTank`, `oilSeconds`, `oilDimBelow`, `oilDimTo`, `oilLow`, `oilCan*`, and for cans and
+  pickups alike `itemMinDist`, `itemMaxDist`, `itemTouch`, `itemDespawn`.
+- Beacons: `beacons`, `beaconChance`, `beaconKeepOut`, `beaconTouch`, `beaconCharge`, `beaconRadius`.
+- Pickups: `powers`, `powerFrom`, `powerEvery`, `powerMax`, `wildfire*`, `frost*`, `thunder*`,
+  `scorchTime`, `willowisp`, `decoy*`.
+- Camera: fov and the minimum half width, `cameraUp`, `cameraBack`, look ahead, lag, shake, blend
+  time, the title pose and push in.
+- World: fog, sky, moon, ambient, stars, ground, mist, lightning, props, windows, windpumps.
 - Grass: `grassCount`, `grassCell`, `grassField`, `grassHeight`, `grassWind`, `grassColor`, `grassTint`.
-- Post: `pixelRatioMax`, bloom strength, radius and threshold, vignette, grain, aberration, the damage
-  pulse, exposure.
+- Quality: `adaptiveQuality`, `qualityMinFps`, `qualityWindow`, `pixelRatioMax`.
+- Post: bloom strength, radius and threshold, vignette, grain, aberration, the damage pulse, exposure.
+
+`oil`, `beacons`, `powers`, `levels`, `willowisp`, `lightning` and `adaptiveQuality` are switches: 1
+is on, 0 is off.
 
 ## 3. Planned
 
 Not in yet, in rough order:
 
-- Balance from the first playtests; the numbers in config are the design's second guess, and the
-  late night (six spawns a second) is untested.
-- Levels and upgrades: embers as the currency of a run; a level bar; a pick of three upgrades per
-  level (a wider light, a hotter centre, faster feet, a second lantern on the ground, a flare).
-- More Hollow: Runners (fast, frail, in packs) and Brutes (slow, heavy, push through the light).
-- The dawn sequence: the sky warming, the fog lifting, the last Hollow burning in the sun.
-- Sound: wind, the windpump creak, the lantern's hiss, the Hollow's whisper, embers.
+- Balance from the playtests. The numbers are the design's first guess for the new systems: how long
+  a tank lasts, how often cans and pickups lie about, the cost of a level, the Runner's lunge, the
+  Brute's health, the Swell.
+- Sound, attached to the event bus: wind, the windpump creak, the lantern's hiss, a skelm catching
+  fire, the ember chime, the level up, thunder.
+- The dawn sequence: the sky warming, the fog lifting, the last skelms burning in the sun.
+- NightNight Ma at 4:00, as an idea: one great skelm that the night has been building toward.
 - A second beauty pass: a better figure, textured kraal stone, the farmhouse smoke, shooting stars,
-  the Hollow's eyes flickering each to its own rhythm.
+  each skelm's eyes flickering to its own rhythm, a body of its own for each kind.
 - Collisions with props, and a world that wraps or bounds so a long run never leaves the veld.

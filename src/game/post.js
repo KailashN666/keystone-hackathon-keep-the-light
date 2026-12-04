@@ -6,7 +6,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // Runs after OutputPass, so it works in display space: vignette, fine film grain, a little
-// chromatic aberration confined to the outer third of the frame and the red pulse on a hit.
+// chromatic aberration confined to the outer third of the frame, the red pulse on a hit, the
+// loss of colour while the upgrade cards are up and the white flash of thunder.
 const FINISH_SHADER = {
   name: 'FinishShader',
   uniforms: {
@@ -16,6 +17,8 @@ const FINISH_SHADER = {
     uGrain: { value: 0.05 },
     uAberration: { value: 0.003 },
     uDamage: { value: 0 },
+    uDesat: { value: 0 },
+    uFlash: { value: 0 },
   },
   vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -30,6 +33,8 @@ uniform float uVignette;
 uniform float uGrain;
 uniform float uAberration;
 uniform float uDamage;
+uniform float uDesat;
+uniform float uFlash;
 varying vec2 vUv;
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -45,11 +50,13 @@ void main() {
   float cg = texture2D(tDiffuse, vUv).g;
   float cb = texture2D(tDiffuse, vUv - off).b;
   vec3 col = vec3(cr, cg, cb);
+  col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), uDesat);
   float vig = 1.0 - uVignette * smoothstep(0.12, 0.72, r2 * 1.35);
   col *= vig;
   float g = hash(gl_FragCoord.xy + vec2(fract(uTime * 7.31) * 1013.0, fract(uTime * 3.17) * 791.0)) - 0.5;
   col += g * uGrain;
   col += vec3(0.7, 0.03, 0.0) * (uDamage * smoothstep(0.04, 0.55, r2 * 1.6));
+  col += vec3(uFlash);
   gl_FragColor = vec4(col, 1.0);
 }`,
 };
@@ -71,6 +78,9 @@ export class Post {
     this.finish = new ShaderPass(FINISH_SHADER);
     this.composer.addPass(this.finish);
     this.damage = 0;
+    this.desat = 0; // eases toward desatTarget in real time
+    this.desatTarget = 0;
+    this.flash = 0; // set to 1 for a white frame; gone a few frames later
   }
 
   setSize(width, height) {
@@ -94,6 +104,11 @@ export class Post {
     u.uGrain.value = cfg.grain;
     u.uAberration.value = cfg.aberration;
     u.uDamage.value = this.damage * cfg.damagePulse;
+    this.desat += (this.desatTarget - this.desat) * (1 - Math.exp(-dt * 10));
+    u.uDesat.value = this.desat;
+    u.uFlash.value = this.flash; // the full flash is drawn once, then a short tail
+    this.flash = this.flash > 0.9 ? 0.3 : this.flash * Math.exp(-dt * 18);
+    if (this.flash < 0.004) this.flash = 0;
     this.bloom.strength = cfg.bloomStrength;
     this.bloom.radius = cfg.bloomRadius;
     this.bloom.threshold = cfg.bloomThreshold;

@@ -1,9 +1,22 @@
 // Every tunable of Keep the Light, in one object. Units are metres, seconds, metres per second
 // and hit points unless the comment says otherwise. Colours are CSS hex strings.
-// With ?debug in the URL every entry appears as a live input.
+// With ?debug in the URL every entry appears as a live input. These are the base numbers: the
+// upgrades of a run are applied on top of them at run time (upgrades.js), never written back here.
 export const CONFIG = {
   // ---- the night
   nightLength: 300, // seconds of play until dawn
+
+  // ---- the words the player reads (the code calls the Skelms hollow)
+  textTagline: 'Keep the last lantern lit through one night on the veld. Escape the skelms.',
+  textIntro: 'Hold to walk. Keep the lantern lit until dawn.',
+  textDeathSkelms: 'The skelms took you.', // second line of the death screen when health ran out
+  textDeathOil: 'The oil ran dry.', // and when the lantern guttered out
+  announceShamblers: 'Shamblers. Stooped shades with ember eyes.', // each kind, the first time it appears
+  announceRunners: 'Runners. Thin shapes with pale eyes, never alone.',
+  announceBrutes: 'Brutes. Broad and hunched, eyes like coals.',
+  announceSwell: 'The Swell.',
+  announceHold: 3.5, // seconds an announcement is held
+  announceFirst: 5.2, // seconds into the night for the first one, after the intro line has gone
 
   // ---- player
   playerHealth: 100, // starting health, no regeneration
@@ -33,31 +46,70 @@ export const CONFIG = {
   lanternDimOnHit: 0.3, // intensity fraction the lantern drops to when the player is hit
   lanternColor: '#ffa844',
   flameColor: '#ffd27a',
+  grassLanternLow: 0.9, // the lantern on a blade of grass at its foot, as a multiple of the ground's light
+  grassLanternTip: 1.5, // and at its tip
 
-  // ---- the Hollow (this run one kind, the Shambler)
+  // ---- the Skelms (hollow in the code). The Shambler is the base kind.
   hollowHealth: 30,
   hollowSpeed: 2.2,
   hollowDrift: 0.45, // weight of the random wander mixed into the chase direction
   hollowWanderRate: 2.5, // how fast the wander angle changes (radians per second, random walk)
-  hollowSeparation: 1.3, // radius within which the Hollow push each other apart
+  hollowSeparation: 1.3, // radius within which they push each other apart
   hollowSeparationForce: 1.7, // weight of that push
   hollowContactDamage: 6,
-  hollowContactCooldown: 0.8, // seconds before the same Hollow can hurt again
+  hollowContactCooldown: 0.8, // seconds before the same one can hurt again
   hollowContactRange: 0.95, // centre to centre distance that counts as touching the player
   hollowMinScale: 0.9,
   hollowMaxScale: 1.2,
-  hollowDissolveTime: 0.4, // seconds for a dying Hollow to shrink away
-  hollowShedRate: 2.5, // embers per second shed by a Hollow at the centre of the light
+  hollowDissolveTime: 0.4, // seconds for a dying one to shrink away
+  hollowShedRate: 5, // embers per second shed by one that is fully alight
   hollowBodyColor: '#050508',
   hollowRimColor: '#5b74c8', // cold moon rim
   hollowRimStrength: 0.14, // how much of that rim shows (Fresnel, power 4)
-  hollowWarmStrength: 1.6, // the lantern's warm light on a Hollow inside its reach
+  hollowWarmStrength: 1.6, // the lantern's warm light on one inside its reach
   hollowEyeColor: '#ff8a2a',
   hollowEyeIntensity: 3.5, // multiplier on the eye colour; just above the bloom threshold
   hollowEyeRadius: 0.03, // radius of each eye at scale 1
-  hollowTitleCount: 14, // Hollow drifting at the edge of the light on the title screen
+  hollowTitleCount: 14, // drifting at the edge of the light on the title screen
   hollowTitleRadius: 6.5, // how far from the player they drift there
   hollowFleeTime: 3, // seconds after begin during which the title crowd backs away before hunting
+
+  // ---- Runners, from runnerFrom: thin, quick, in packs, and they lunge
+  runnerFrom: 60, // seconds into the night
+  runnerHealth: 12,
+  runnerSpeed: 3.4,
+  runnerLungeEvery: 3, // seconds between lunges
+  runnerLungeRange: 14, // only when this close to the player
+  runnerLungeTime: 1.2, // seconds a lunge lasts
+  runnerLungeSpeed: 6.5, // straight at where the player was when it began
+  runnerScaleXZ: 0.7,
+  runnerScaleY: 1.1,
+  runnerEyeColor: '#ffd9a0',
+  runnerContactDamage: 5,
+  runnerContactCooldown: 0.6,
+  runnerPackSize: 4, // spawned together
+  runnerPackChance: 0.1, // the chance that one spawn is a pack, from runnerFrom
+  runnerPackChanceSwell: 0.14, // and from the Swell
+
+  // ---- Brutes, from bruteFrom: slow, heavy, and they shove
+  bruteFrom: 120,
+  bruteHealth: 180,
+  bruteSpeed: 1.6,
+  bruteScale: 1.6,
+  bruteEyeColor: '#ff3a1a',
+  bruteContactDamage: 14,
+  bruteContactCooldown: 1.2,
+  bruteShove: 2.5, // metres the player is pushed away on contact
+  bruteShoveTime: 0.3, // over this long
+  bruteEveryStart: 8, // one Brute per this many spawns at bruteFrom
+  bruteEveryEnd: 4, // and per this many by the end of the night
+  bruteEmbers: 5, // embers a Brute leaves
+
+  // ---- the Swell, from swellFrom to dawn
+  swellFrom: 180,
+  swellRate: 1.5, // multiplier on the spawn rate
+  swellMist: 1.5, // multiplier on the mist opacity
+  swellMoon: 0.6, // multiplier on the moon light (cloud)
 
   // ---- spawning
   spawnGraceTime: 20, // the first seconds of the night spawn at the grace rate
@@ -67,10 +119,23 @@ export const CONFIG = {
   spawnMax: 350, // never more alive than this
   spawnRadius: 24, // first try distance from the player; pushed out until off screen
   spawnRadiusStep: 5, // added per retry
+  spawnBias: 0.65, // share of spawns that land ahead of a moving player
+  spawnBiasArc: 50, // degrees either side of the direction of travel that count as ahead
+  spawnBiasSpeed: 1, // the player must move faster than this for the bias to apply
 
-  // ---- embers on the ground
-  emberPullRadius: 1.5, // embers within this drift to the player
-  emberPullSpeed: 7,
+  // ---- burning, made legible
+  igniteTime: 0.6, // seconds in the light for a skelm's glow to rise fully
+  igniteGlow: 2.2, // strength of that glow in the body shader
+  deathFlash: 2.5, // extra glow at the moment of death, falling as the body shrinks
+  frostBurn: 2, // frozen skelms burn this many times faster
+  streakKills: 5, // this many kills
+  streakWindow: 4, // within this many seconds make the flame flare
+  streakSwell: 1.2, // and the light swell by this factor
+  streakTime: 1, // for this long
+
+  // ---- embers on the ground, and levels
+  emberPullRadius: 1.5, // embers within this fly to the player
+  emberPullSpeed: 16,
   emberCollectRadius: 0.5,
   emberColor: '#ff9a2e',
   emberHotColor: '#ffe29a',
@@ -80,12 +145,86 @@ export const CONFIG = {
   ambientEmberRate: 40, // embers per second drifting up across the veld, most inside the pool
   dustRate: 40, // dust motes per second born in the glow
   dustSize: 0.06, // mean size of a mote in metres
+  levels: 1, // 1 for levels and upgrade cards, 0 for none
+  levelFirst: 10, // embers for level 2
+  levelGrowth: 1.35, // each next level costs this many times the last, rounded
+  levelTimeScale: 0.05, // the simulation's speed while the cards are up
+  levelSnapBack: 0.3, // seconds for the world to return to full speed after a pick
+  levelDesaturate: 0.85, // how far the frame loses its colour while the cards are up
+
+  // ---- upgrades (ranks and card text live in upgrades.js)
+  upBrighter: 0.15, // light radius per rank
+  upBrighterOil: 0.1, // and oil burnt faster per rank
+  upHotter: 0.25, // lantern damage per rank
+  upVigour: 25, // max health per rank, and healed on the pick
+  upSwift: 0.1, // walk speed per rank
+  upDraw: 2, // ember pull radius per rank
+  wispOrbit: 2.5, // Wisps: radius of the orbit around the player
+  wispRadius: 0.8, // what a wisp touches
+  wispSpeed: 2.2, // radians per second
+  flareEvery: 8, // Flare: seconds between bursts at rank 1
+  flareStep: 1.5, // shorter by this per further rank
+  flareTime: 0.4, // a burst doubles the radius for this long, at the centre rate
+  flarePush: 3, // and throws skelms back this far
+  afterburnSize: 1.5, // Afterburn: a patch of fire this wide where a skelm burnt
+  afterburnTime: 3, // for this long (half as much again at rank 2)
+  upSteady: 0.3, // Steady Hand: fraction of damage taken away
+  secondWindRadius: 8, // Second Wind: everything this close burns
+  secondWindHealth: 0.3333, // and the player stands up with this fraction of health
+
+  // ---- oil
+  oil: 1, // 1 for the lantern to burn oil, 0 for an endless lantern
+  oilTank: 100,
+  oilSeconds: 90, // a full tank lasts this long at the base burn
+  oilDimBelow: 40, // below this the light's radius and brightness shrink
+  oilDimTo: 0.55, // to this fraction at zero
+  oilLow: 25, // the gauge pulses under this
+  oilCanFrom: 30, // the first can, seconds into the night
+  oilCanEvery: 20, // then one this often
+  oilCanMax: 3, // never more in the world
+  oilCanGain: 40,
+  oilCanColor: '#ffb040',
+  itemMinDist: 15, // cans and pickups appear at least this far from the player
+  itemMaxDist: 30, // and at most this far
+  itemTouch: 1.1, // collected within this distance
+  itemDespawn: 60, // one left this far behind is gone, to make room for the next
+
+  // ---- beacons
+  beacons: 1, // 1 for lamp posts on the veld, 0 for none
+  beaconChance: 0.111, // chance that a cell of the prop field holds one
+  beaconKeepOut: 10, // never this close to the start
+  beaconTouch: 2.5, // stand this close
+  beaconCharge: 2, // for this long to light one
+  beaconRadius: 5, // a lit beacon burns skelms this close, at the lantern's edge rate
+
+  // ---- pickups: timed powers, touched to use
+  powers: 1, // 1 for pickups, 0 for none
+  powerFrom: 40, // the first, seconds into the night
+  powerEvery: 45, // then one this often
+  powerMax: 2, // never more in the world
+  wildfireTime: 12, // Wildfire: the light is wider and the skelms flee for this long
+  wildfireScale: 2, // multiplier on the light's radius
+  wildfireColor: '#ffc23a',
+  frostRadius: 14, // Frost: skelms this close freeze
+  frostTime: 8, // for this long
+  frostColor: '#bfe4ff',
+  thunderRadius: 10, // Thunder: skelms this close are thrown back and stunned, Runners die
+  thunderThrow: 6, // metres thrown
+  thunderThrowTime: 0.4, // over this long
+  thunderStun: 5, // seconds stunned
+  thunderColor: '#ffffff',
+  scorchTime: 10, // the dark ring it leaves fades over this long
+  willowisp: 1, // 1 for the Will-o'-the-wisp pickup, 0 to leave it out
+  decoyTime: 10, // Will-o'-the-wisp: a green light the skelms chase for this long
+  decoySpeed: 3, // it drifts away from the player this fast
+  decoyBurst: 4, // and burns everything this close when it bursts
+  decoyColor: '#6dff8a',
 
   // ---- camera
   cameraFov: 50, // vertical field of view in degrees (raised on tall screens)
   cameraMinHalfWidth: 10, // metres visible either side of the player, raises the fov on phones
-  cameraUp: 16,
-  cameraBack: 10,
+  cameraUp: 13,
+  cameraBack: 8.5,
   cameraLookAhead: 2.5, // how far ahead of the player the camera looks when walking
   cameraLag: 5, // follow stiffness (per second), lower is softer
   cameraShake: 0.35, // shake amplitude on damage
@@ -138,13 +277,18 @@ export const CONFIG = {
   windpumpSpin: 0.5, // radians per second
 
   // ---- grass
-  grassCount: 8000, // tufts in the field around the player; halved on screens under 700 px
+  grassCount: 6000, // tufts in the field around the player; halved on screens under 700 px
   grassCell: 6, // metres per cell of the field
   grassField: 11, // cells per side (odd); the field is this many cells wide
   grassHeight: 0.7, // mean tuft height in metres
   grassWind: 1, // sway amplitude multiplier
   grassColor: '#8a7a50', // dry straw
   grassTint: 0.25, // random brightness variation per tuft, as a fraction
+
+  // ---- adaptive quality
+  adaptiveQuality: 1, // 1 to let the frame rate watchdog lower the quality, 0 to leave it alone
+  qualityMinFps: 48, // an average under this over the window takes one step down
+  qualityWindow: 3, // seconds averaged
 
   // ---- post processing
   pixelRatioMax: 1.5,

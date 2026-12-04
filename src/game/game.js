@@ -1,29 +1,61 @@
-import { Scene, WebGLRenderer } from 'three';
+import { AdditiveBlending, CircleGeometry, Color, Mesh, MeshBasicMaterial, NormalBlending, Scene, WebGLRenderer } from 'three';
 import { CONFIG } from './config.js';
+import { events } from './events.js';
 import { World } from './world.js';
 import { Props } from './props.js';
 import { Grass } from './grass.js';
 import { Player } from './player.js';
-import { Hollow } from './hollow.js';
+import { BRUTE, Hollow, RUNNER } from './hollow.js';
 import { Spawner } from './spawner.js';
 import { Particles } from './particles.js';
 import { Pickups } from './pickups.js';
+import { Glints } from './glints.js';
+import { FROST, ITEM_NAMES, Items, OIL, THUNDER, WILDFIRE, WISP } from './items.js';
+import { Beacons } from './beacons.js';
+import { Upgrades } from './upgrades.js';
 import { CameraRig } from './camera.js';
 import { Post } from './post.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Debug } from './debug.js';
 import { applyLightTunables, createLightUniforms, syncLantern } from './shade.js';
+import { damp, lerp, radialSprite } from './util.js';
 
 const STEP = 1 / 60; // the simulation runs at a fixed 60 Hz
 const MAX_DELTA = 0.1; // a hidden tab never teleports the horde
+const PATCHES = 24; // patches of fire (Afterburn) alight at once
+const PHASES = ['shamblers', 'runners', 'brutes', 'swell'];
+const POWER_LABELS = ['', 'Wildfire', 'Frost', 'Thunder', 'Will-o\'-the-wisp'];
+const _c = new Color();
 
-// States: title, playing, paused, dead, dawn. The loop simulates at 60 Hz with an accumulator
-// and renders every frame.
+// A soft disc lying on the ground: the ring of frost, the scorch of thunder.
+function groundDisc(scene, color, blending) {
+  const mat = new MeshBasicMaterial({ map: radialSprite(128, 0.55), color: new Color(color), transparent: true, depthWrite: false, blending, opacity: 0 });
+  const mesh = new Mesh(new CircleGeometry(1, 48), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.05;
+  mesh.renderOrder = 2;
+  mesh.visible = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+// States: title, playing, paused, dead, dawn; while playing, the upgrade cards may be up
+// (choosing). The loop simulates at 60 Hz with an accumulator and renders every frame. One
+// multiplier, timeScale, scales the fixed step: the cards, the HUD and the camera run on real
+// time, everything simulated on scaled time.
 export class Game {
-  constructor(container, title) {
-    const cfg = (this.cfg = CONFIG);
-    this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+  // renderer is only ever passed by a test that runs the game without a canvas.
+  constructor(container, title, renderer) {
+    // The live values: the base config with the run's upgrades applied on top (upgrades.js).
+    // Every system reads this object; whatever an upgrade does not touch falls through to the
+    // base, which is what ?debug shows and edits.
+    const cfg = (this.cfg = Object.create(CONFIG));
+    this.events = events;
+    this.upgrades = new Upgrades(CONFIG);
+    this.upgrades.apply(cfg);
+
+    this.renderer = renderer || new WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, cfg.pixelRatioMax);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.width = window.innerWidth;
@@ -33,7 +65,8 @@ export class Game {
     container.append(this.renderer.domElement);
 
     this.scene = new Scene();
-    // The moon and the lantern as uniforms shared by the ground, grass, Hollow and figure shaders.
+    // The moon, the lantern and the beacons as uniforms shared by the ground, grass, Hollow and
+    // figure shaders.
     this.lightU = createLightUniforms(cfg);
     this.world = new World(this.scene, cfg, this.lightU);
     applyLightTunables(this.lightU, cfg, this.world.lightDir);
@@ -42,48 +75,109 @@ export class Game {
     this.player = new Player(this.scene, cfg, this.lightU);
     this.hollow = new Hollow(this.scene, cfg, this.lightU);
     this.spawner = new Spawner(cfg);
-    this.particles = new Particles(this.scene, cfg);
+    this.particles = new Particles(this.scene, cfg, this.lightU);
     this.pickups = new Pickups(this.scene, cfg);
+    this.glints = new Glints(this.scene);
+    this.items = new Items(this.scene, cfg);
+    this.beacons = new Beacons(this.scene, cfg, this.lightU);
+    this.frostDisc = groundDisc(this.scene, cfg.frostColor, AdditiveBlending);
+    this.scorchDisc = groundDisc(this.scene, '#000000', NormalBlending);
     this.rig = new CameraRig(cfg, this.width, this.height);
     this.camera = this.rig.camera;
     this.post = new Post(this.renderer, this.scene, this.camera, cfg, this.width, this.height);
     this.input = new Input(this.renderer.domElement);
-    this.hud = new Hud(container, title);
-    this.debug = /[?&]debug/.test(window.location.search) ? new Debug(this, container) : null;
+    this.hud = new Hud(container, title, cfg);
 
     this.state = 'title';
     this.time = 0; // simulation time
-    this.clock = 0; // render time, keeps flickering while paused
+    this.clock = 0; // real render time, keeps running while paused
+    this.simClock = 0; // render time scaled like the simulation: flicker, sway and wind slow with it
+    this.timeScale = 1; // the one multiplier on the fixed step
+    this.timeTarget = 1;
     this.elapsed = 0; // seconds into the night
-    this.fleeLeft = 0; // seconds the title crowd still backs away after begin
+    this.fleeLeft = 0; // seconds the skelms still back away (the start of a run, Wildfire)
     this.kills = 0;
     this.embers = 0;
     this.acc = 0;
     this.last = performance.now();
     this.move = { x: 0, z: 0 };
-    this.onCollect = () => {
-      this.embers++;
-    };
+
+    // the run
+    this.oil = cfg.oilTank;
+    this.oilLow = false;
+    this.level = 1;
+    this.xp = 0; // embers toward the next level
+    this.need = cfg.levelFirst;
+    this.pending = 0; // level ups still owed a pick
+    this.choosing = false; // the cards are up
+    this.options = []; // the ids on the cards
+    this.cardList = [];
+    this.phase = -1; // -1 before the first announcement, then 0 Shamblers to 3 the Swell
+    this.announceAt = 0;
+    this.swell = 0; // 0 to 1, eased: cloud over the moon and thicker mist
+    this.swellTarget = 0;
+    this.killTimes = new Float32Array(Math.max(2, cfg.streakKills | 0)).fill(-1);
+    this.killIdx = 0;
+    this.swellLeft = 0; // seconds the kill streak still swells the light
+    this.flareCd = 0; // Flare: seconds to the next burst, and seconds of burst left
+    this.flareLeft = 0;
+    this.wildLeft = 0; // Wildfire: seconds left
+    this.frostLeft = 0; // seconds the ring of frost still shows
+    this.scorchLeft = 0; // and the scorch of thunder
+    this.decoyLeft = 0; // Will-o'-the-wisp: seconds left, and where it is
+    this.decoyX = 0;
+    this.decoyZ = 0;
+    this.powerLeft = 0; // the HUD's timer: what is left of the last power taken
+    this.powerTotal = 1;
+    this.powerType = 0;
+    this.wispAngle = 0; // Wisps: where on the orbit the first one is
+    this.patchX = new Float32Array(PATCHES); // Afterburn: patches of fire
+    this.patchZ = new Float32Array(PATCHES);
+    this.patchT = new Float32Array(PATCHES);
+    this.patchCursor = 0;
+    this.secondUsed = false; // Second Wind is spent
+    this.secondPending = false;
+    // payloads of the frequent events, reused
+    this.evBurn = { kind: 0 };
+    this.evKill = { kind: 0, x: 0, z: 0 };
+    this.evHit = { kind: 0, damage: 0 };
+    // colours of the things the game draws as glints
+    this.flameRGB = [0, 0, 0];
+    this.decoyRGB = [0, 0, 0];
+    this.readColors();
+
+    // adaptive quality
+    this.qFrames = 0;
+    this.qTime = 0;
+    this.qualityStep = 0; // 0 full, 1 grass halved, 2 pixel ratio 1
+    this.qualityLog = [];
+
+    this.debug = /[?&]debug/.test(window.location.search) ? new Debug(this, container) : null;
+
+    this.onCollect = () => this.collectEmber();
+    this.onTrail = (x, y, z) => this.particles.trail(x, y, z);
     this.frame = this.frame.bind(this);
 
-    this.hollow.onHit = () => this.playerHit();
-    this.hollow.onDeath = (x, z, scale) => {
-      this.kills++;
-      this.particles.burst(x, z, scale);
-      this.pickups.drop(x, z);
-    };
+    this.hollow.onHit = (kind, x, z) => this.playerHit(kind, x, z);
+    this.hollow.onDeath = (x, z, scale, kind, frozen) => this.skelmDied(x, z, scale, kind, frozen);
     this.hollow.onShed = (x, y, z) => this.particles.shed(x, y, z);
+    this.hollow.onIgnite = (kind) => {
+      this.evBurn.kind = kind;
+      this.events.emit('burn', this.evBurn);
+    };
+    this.items.onTake = (type, x, z) => this.take(type, x, z);
     this.hud.onBegin = () => this.begin();
     this.hud.onResume = () => this.resume();
     this.hud.onPause = () => this.pause();
     this.hud.onAgain = () => this.again();
+    this.hud.onPick = (i) => this.pick(i);
     this.input.onPrimary = () => {
       if (this.state === 'title') this.begin();
       else if (this.state === 'paused') this.resume();
     };
     this.input.onKey = (code) => this.key(code);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state === 'playing') this.pause();
+      if (document.hidden && this.state === 'playing') this.pause(true);
     });
     window.addEventListener('resize', () => this.resize());
 
@@ -92,8 +186,27 @@ export class Game {
     this.hud.show('title');
   }
 
+  readColors() {
+    const cfg = this.cfg;
+    _c.set(cfg.flameColor);
+    this.flameRGB[0] = _c.r;
+    this.flameRGB[1] = _c.g;
+    this.flameRGB[2] = _c.b;
+    _c.set(cfg.decoyColor);
+    this.decoyRGB[0] = _c.r;
+    this.decoyRGB[1] = _c.g;
+    this.decoyRGB[2] = _c.b;
+  }
+
   key(code) {
     const s = this.state;
+    if (this.choosing && s === 'playing') {
+      // the cards take 1, 2, 3; nothing else happens until one is picked
+      if (code === 'Digit1' || code === 'Numpad1') this.pick(0);
+      else if (code === 'Digit2' || code === 'Numpad2') this.pick(1);
+      else if (code === 'Digit3' || code === 'Numpad3') this.pick(2);
+      return;
+    }
     if (code === 'Space') {
       if (s === 'playing') this.pause();
       else if (s === 'paused') this.resume();
@@ -122,25 +235,60 @@ export class Game {
     const px = (this.height * this.pixelRatio * 0.5) / Math.tan((this.camera.fov * Math.PI) / 360);
     this.particles.setScale(px);
     this.pickups.setScale(px);
+    this.glints.setScale(px);
     this.world.setPixelRatio(this.pixelRatio);
   }
 
   resetRun(clearWorld) {
     const cfg = this.cfg;
+    this.upgrades.reset();
+    this.upgrades.apply(cfg);
     this.elapsed = 0;
     this.kills = 0;
     this.embers = 0;
+    this.oil = cfg.oilTank;
+    this.oilLow = false;
+    this.level = 1;
+    this.xp = 0;
+    this.need = cfg.levelFirst;
+    this.pending = 0;
+    this.closeCards();
+    this.timeScale = this.timeTarget = 1;
+    this.phase = -1;
+    this.swellTarget = 0;
+    this.killTimes.fill(-1);
+    this.swellLeft = 0;
+    this.flareCd = 0;
+    this.flareLeft = 0;
+    this.wildLeft = 0;
+    this.frostLeft = 0;
+    this.scorchLeft = 0;
+    this.decoyLeft = 0;
+    this.powerLeft = 0;
+    this.patchT.fill(0);
+    this.secondUsed = false;
+    this.secondPending = false;
     this.spawner.reset();
     this.player.reset();
     this.pickups.clear();
+    this.items.reset();
+    this.beacons.reset();
+    this.hollow.decoy = false;
+    this.hollow.contactOn = true;
+    this.hollow.clearBurners();
     this.post.damage = 0;
+    this.post.flash = 0;
     if (clearWorld) {
       this.hollow.clear();
       this.particles.clear();
     }
     this.hud.setHealth(1);
-    this.hud.setStats(0, 0);
+    this.hud.setStats(0, 0, 0);
     this.hud.setClock(cfg.nightLength);
+    this.hud.setOil(1, false);
+    this.hud.showOil(cfg.oil > 0);
+    this.hud.setLevel(1, 0);
+    this.hud.setPower('', 0, '');
   }
 
   // From the title: the crowd backs away from the light for a few seconds while the camera
@@ -149,6 +297,7 @@ export class Game {
     this.resetRun(false);
     this.hollow.mode = 'flee';
     this.fleeLeft = this.cfg.hollowFleeTime;
+    this.announceAt = this.cfg.announceFirst;
     this.hud.showIntro();
     this.enterPlay();
   }
@@ -158,6 +307,7 @@ export class Game {
     this.resetRun(true);
     this.hollow.mode = 'hunt';
     this.fleeLeft = 0;
+    this.announceAt = 0.8;
     this.enterPlay();
   }
 
@@ -169,8 +319,9 @@ export class Game {
     this.acc = 0;
   }
 
-  pause() {
-    if (this.state !== 'playing') return;
+  // The player may not pause while the cards are up; a hidden tab always pauses.
+  pause(force) {
+    if (this.state !== 'playing' || (this.choosing && !force)) return;
     this.state = 'paused';
     this.hud.show('paused');
   }
@@ -183,30 +334,220 @@ export class Game {
     this.acc = 0;
   }
 
-  playerHit() {
+  // ---- the hour: which kinds are out, each announced the first time, and the Swell
+
+  phases(t) {
     const cfg = this.cfg;
-    const dead = this.player.damage(cfg.hollowContactDamage);
-    this.rig.shake(cfg.cameraShake);
-    this.post.hit();
-    this.hud.setHealth(this.player.health / cfg.playerHealth);
-    if (dead) this.die();
+    if (this.phase < 0) {
+      if (t < this.announceAt) return;
+      this.enterPhase(0);
+      return;
+    }
+    const want = t >= cfg.swellFrom ? 3 : t >= cfg.bruteFrom ? 2 : t >= cfg.runnerFrom ? 1 : 0;
+    if (want > this.phase) this.enterPhase(this.phase + 1);
   }
 
-  die() {
+  enterPhase(p) {
+    const cfg = this.cfg;
+    this.phase = p;
+    const text = p === 0 ? cfg.announceShamblers : p === 1 ? cfg.announceRunners : p === 2 ? cfg.announceBrutes : cfg.announceSwell;
+    this.hud.announce(text, cfg.announceHold);
+    if (p === 3) this.swellTarget = 1;
+    this.events.emit('phase', { which: PHASES[p], index: p });
+  }
+
+  // Cloud over the moon and thicker mist, by how far the Swell has come in.
+  applyNight() {
+    const cfg = this.cfg;
+    const moon = lerp(1, cfg.swellMoon, this.swell);
+    this.world.setNight(moon, lerp(1, cfg.swellMist, this.swell));
+    applyLightTunables(this.lightU, cfg, this.world.lightDir, moon);
+  }
+
+  // ---- embers, levels, the cards
+
+  collectEmber() {
+    const cfg = this.cfg;
+    this.embers++;
+    this.hud.pulseEmbers();
+    if (cfg.levels <= 0) return;
+    this.xp++;
+    while (this.xp >= this.need) {
+      this.xp -= this.need;
+      this.level++;
+      this.need = Math.max(1, Math.round(this.need * cfg.levelGrowth));
+      this.pending++;
+      this.events.emit('levelup', { level: this.level });
+    }
+    if (this.pending > 0 && !this.choosing) this.openCards();
+  }
+
+  // The world slows to a crawl, loses its colour and cannot hurt; three cards come up.
+  openCards() {
+    const cfg = this.cfg;
+    this.upgrades.draw(3, this.options);
+    if (this.options.length === 0) {
+      this.pending = 0; // every rank is taken
+      this.closeCards();
+      return;
+    }
+    this.cardList.length = 0;
+    for (const id of this.options) this.cardList.push(this.upgrades.card(id));
+    this.choosing = true;
+    this.timeScale = this.timeTarget = cfg.levelTimeScale;
+    this.post.desatTarget = cfg.levelDesaturate;
+    this.hud.showCards(this.cardList);
+  }
+
+  // By click, tap or 1, 2, 3.
+  pick(i) {
+    if (!this.choosing || this.state !== 'playing') return;
+    const id = this.options[i];
+    if (!id) return;
+    const rank = this.upgrades.take(id, this.cfg, this.player);
+    if (id === 'flare') this.flareCd = Math.min(this.flareCd > 0 ? this.flareCd : Infinity, 1.5);
+    this.events.emit('upgrade', { id, rank });
+    this.pending = Math.max(0, this.pending - 1);
+    if (this.pending > 0) this.openCards();
+    else this.closeCards();
+  }
+
+  // The world snaps back: the time scale eases to 1 in real time (see frame).
+  closeCards() {
+    this.choosing = false;
+    this.timeTarget = 1;
+    this.post.desatTarget = 0;
+    this.hud.hideCards();
+  }
+
+  // ---- what the skelms do to the player, and the player to them
+
+  playerHit(kind, hx, hz) {
+    const cfg = this.cfg;
+    const player = this.player;
+    const base = kind === BRUTE ? cfg.bruteContactDamage : kind === RUNNER ? cfg.runnerContactDamage : cfg.hollowContactDamage;
+    const amount = base * cfg.damageTaken;
+    const dead = player.damage(amount);
+    // A Brute shoves: along the ground, away from it, over in a moment. The skelms are kept out
+    // of the player every step, so the shove can never end inside one.
+    if (kind === BRUTE && !cfg.noShove) player.shove(player.pos.x - hx, player.pos.z - hz, cfg.bruteShove, cfg.bruteShoveTime);
+    this.rig.shake(cfg.cameraShake * (kind === BRUTE ? 1.8 : 1));
+    this.post.hit();
+    this.evHit.kind = kind;
+    this.evHit.damage = amount;
+    this.events.emit('hit', this.evHit);
+    if (!dead) return;
+    if (cfg.secondWind && !this.secondUsed) {
+      // Second Wind: the light flares instead of dying; the burning happens after this step's
+      // skelms have all moved
+      this.secondUsed = true;
+      this.secondPending = true;
+      player.health = Math.max(1, cfg.playerHealth * cfg.secondWindHealth);
+      return;
+    }
+    this.die('skelms');
+  }
+
+  skelmDied(x, z, scale, kind, frozen) {
+    const cfg = this.cfg;
+    this.kills++;
+    this.particles.burst(x, z, scale, frozen);
+    const n = kind === BRUTE ? Math.max(1, cfg.bruteEmbers | 0) : 1;
+    this.pickups.drop(x, z);
+    for (let k = 1; k < n; k++) this.pickups.drop(x + (Math.random() - 0.5) * 1.4, z + (Math.random() - 0.5) * 1.4);
+    if (cfg.afterburn > 0) {
+      const p = this.patchCursor;
+      this.patchCursor = (p + 1) % PATCHES;
+      this.patchX[p] = x;
+      this.patchZ[p] = z;
+      this.patchT[p] = cfg.afterburnTime * (1 + 0.5 * (cfg.afterburn - 1));
+    }
+    // a kill streak: the flame flares and the light swells for a moment
+    const ring = this.killTimes;
+    ring[this.killIdx] = this.elapsed;
+    this.killIdx = (this.killIdx + 1) % ring.length;
+    const oldest = ring[this.killIdx];
+    if (oldest >= 0 && this.elapsed - oldest <= cfg.streakWindow) {
+      this.swellLeft = cfg.streakTime;
+      this.player.lantern.kick(1);
+      ring.fill(-1);
+    }
+    this.evKill.kind = kind;
+    this.evKill.x = x;
+    this.evKill.z = z;
+    this.events.emit('kill', this.evKill);
+  }
+
+  // An oil can or a power was touched. It is already gone from the world.
+  take(type, x, z) {
+    const cfg = this.cfg;
+    const player = this.player, lantern = player.lantern, hollow = this.hollow;
+    const px = player.pos.x, pz = player.pos.z;
+    if (type === OIL) {
+      this.oil = Math.min(cfg.oilTank, this.oil + cfg.oilCanGain);
+      lantern.kick(0.9);
+      this.events.emit('oil', { oil: this.oil });
+      return;
+    }
+    let time = 0;
+    if (type === WILDFIRE) {
+      // the light doubles, everything in it is alight at once, and they all flee
+      time = cfg.wildfireTime;
+      this.wildLeft = time;
+      this.fleeLeft = Math.max(this.fleeLeft, time);
+      hollow.mode = 'flee';
+      hollow.igniteWithin(lantern.worldPos.x, lantern.worldPos.z, cfg.lanternRadius * cfg.wildfireScale);
+      lantern.kick(1.2);
+    } else if (type === FROST) {
+      time = cfg.frostTime;
+      hollow.freeze(px, pz, cfg.frostRadius, time);
+      this.frostLeft = time;
+      this.frostDisc.position.set(px, 0.05, pz);
+      this.frostDisc.scale.setScalar(cfg.frostRadius);
+    } else if (type === THUNDER) {
+      time = cfg.thunderStun;
+      this.post.flash = 1;
+      hollow.blast(px, pz, cfg.thunderRadius, cfg.thunderThrow, cfg.thunderThrowTime, time, true);
+      this.scorchLeft = cfg.scorchTime;
+      this.scorchDisc.position.set(px, 0.045, pz);
+      this.scorchDisc.scale.setScalar(cfg.thunderRadius);
+      this.rig.shake(cfg.cameraShake * 1.5);
+    } else if (type === WISP) {
+      time = cfg.decoyTime;
+      this.decoyLeft = time;
+      this.decoyX = x;
+      this.decoyZ = z;
+    }
+    this.powerLeft = this.powerTotal = Math.max(0.1, time);
+    this.powerType = type;
+    this.events.emit('pickup', { which: ITEM_NAMES[type] });
+  }
+
+  die(cause) {
+    const cfg = this.cfg;
     this.state = 'dead';
+    this.closeCards();
+    this.timeScale = this.timeTarget = 1;
     this.player.lantern.setLit(false);
     this.hollow.mode = 'still';
-    this.hud.setEnd('dead', this.elapsed, this.kills, this.embers);
+    this.hollow.decoy = false;
+    this.hud.setDeathLine(cause === 'oil' ? cfg.textDeathOil : cfg.textDeathSkelms);
+    this.hud.setEnd('dead', this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount);
     this.hud.show('dead');
     this.rig.setMode('title');
+    this.events.emit('death', { cause, time: this.elapsed });
   }
 
   dawn() {
     this.state = 'dawn';
+    this.closeCards();
+    this.timeScale = this.timeTarget = 1;
     this.hollow.mode = 'still';
-    this.hud.setEnd('dawn', this.elapsed, this.kills, this.embers);
+    this.hollow.decoy = false;
+    this.hud.setEnd('dawn', this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount);
     this.hud.show('dawn');
     this.rig.setMode('title');
+    this.events.emit('dawn', { time: this.elapsed });
   }
 
   start() {
@@ -220,10 +561,20 @@ export class Game {
     this.last = now;
     if (dt > MAX_DELTA) dt = MAX_DELTA;
     if (dt < 0) dt = 0;
+    this.advance(dt);
+  }
+
+  // One rendered frame of real time dt: the fixed steps it owes, then the picture.
+  advance(dt) {
+    // after a pick the world snaps back to full speed, in real time
+    if (this.timeScale < this.timeTarget) {
+      const rate = (1 - this.cfg.levelTimeScale) / Math.max(0.01, this.cfg.levelSnapBack);
+      this.timeScale = Math.min(this.timeTarget, this.timeScale + rate * dt);
+    }
     this.acc += dt;
     let steps = 0;
     while (this.acc >= STEP && steps < 6) {
-      this.step(STEP);
+      this.step(STEP * this.timeScale);
       this.acc -= STEP;
       steps++;
     }
@@ -232,61 +583,270 @@ export class Game {
   }
 
   step(dt) {
-    const cfg = this.cfg;
     const st = this.state;
     if (st === 'paused') return;
     this.time += dt;
-    const lantern = this.player.lantern;
+    const player = this.player, lantern = player.lantern;
     if (st === 'playing') {
-      this.elapsed += dt;
-      if (this.hollow.mode === 'flee') {
-        this.fleeLeft -= dt;
-        if (this.fleeLeft <= 0) this.hollow.mode = 'hunt';
-      }
-      this.rig.getBasis(this.input.forward, this.input.right);
-      this.input.getMove(this.move, this.camera, this.player.pos, this.width, this.height);
-      this.player.step(dt, this.move.x, this.move.z);
-      this.spawner.step(dt, this.elapsed, this.camera, this.player, this.hollow);
-      this.hollow.step(dt, this.time, this.player, lantern);
-      this.pickups.step(dt, this.time, this.player.pos, this.onCollect);
-      this.hud.setClock(cfg.nightLength - this.elapsed);
-      this.hud.setStats(this.embers, this.kills);
-      if (this.state === 'playing' && this.elapsed >= cfg.nightLength) this.dawn();
+      this.playStep(dt);
     } else {
       this.move.x = 0;
       this.move.z = 0;
-      this.player.step(dt, 0, 0);
-      this.hollow.step(dt, this.time, this.player, lantern);
+      player.step(dt, 0, 0);
+      this.hollow.clearBurners();
+      this.hollow.step(dt, this.time, player, lantern);
     }
-    this.particles.step(dt, this.time, this.player.pos, lantern.worldPos, lantern.lit > 0.5);
+    this.particles.step(dt, this.time, player.pos, lantern.worldPos, lantern.lit > 0.5, player.vx, player.vz, lantern.radius);
+  }
+
+  // One fixed step of a run.
+  playStep(dt) {
+    const cfg = this.cfg;
+    const player = this.player, lantern = player.lantern, hollow = this.hollow;
+    this.elapsed += dt;
+    const t = this.elapsed;
+    this.phases(t);
+
+    this.rig.getBasis(this.input.forward, this.input.right);
+    this.input.getMove(this.move, this.camera, player.pos, this.width, this.height);
+    player.step(dt, this.move.x, this.move.z);
+    const px = player.pos.x, pz = player.pos.z;
+
+    // Oil: the lantern burns it; low, the light shrinks and dims; at nothing it gutters out.
+    let oilScale = 1;
+    if (cfg.oil > 0) {
+      this.oil = Math.max(0, this.oil - cfg.oilBurn * dt);
+      if (this.oil < cfg.oilDimBelow) oilScale = lerp(cfg.oilDimTo, 1, this.oil / Math.max(1, cfg.oilDimBelow));
+      const low = this.oil < cfg.oilLow;
+      if (low && !this.oilLow) this.events.emit('lowoil', { oil: this.oil });
+      this.oilLow = low;
+      if (this.oil <= 0) {
+        this.hud.setOil(0, true);
+        this.die('oil');
+        return;
+      }
+    }
+
+    // The light this step: oil, a kill streak, Wildfire, a Flare.
+    if (this.swellLeft > 0) this.swellLeft -= dt;
+    if (this.wildLeft > 0) this.wildLeft -= dt;
+    if (cfg.flareGap > 0) {
+      this.flareCd -= dt;
+      if (this.flareCd <= 0) {
+        this.flareCd = cfg.flareGap;
+        this.flareLeft = cfg.flareTime;
+        lantern.kick(1);
+        hollow.blast(lantern.worldPos.x, lantern.worldPos.z, cfg.lanternRadius * 2 * oilScale, cfg.flarePush, 0.25, 0, false);
+      }
+    }
+    const flaring = this.flareLeft > 0;
+    if (flaring) this.flareLeft -= dt;
+    lantern.scale = oilScale * (this.swellLeft > 0 ? cfg.streakSwell : 1) * (this.wildLeft > 0 ? cfg.wildfireScale : flaring ? 2 : 1);
+    lantern.bright = oilScale;
+    lantern.hot = flaring;
+
+    // Who flees, and what they chase.
+    if (this.fleeLeft > 0) {
+      this.fleeLeft -= dt;
+      hollow.mode = this.fleeLeft > 0 ? 'flee' : 'hunt';
+    }
+    hollow.clearBurners();
+    const edge = cfg.lanternDamageEdge;
+    if (this.decoyLeft > 0) {
+      // the wisp drifts away from the player and every skelm follows it; then it bursts
+      this.decoyLeft -= dt;
+      let dx = this.decoyX - px, dz = this.decoyZ - pz;
+      let d = Math.sqrt(dx * dx + dz * dz);
+      if (d < 0.01) {
+        dx = Math.sin(player.yaw);
+        dz = Math.cos(player.yaw);
+        d = 1;
+      }
+      this.decoyX += (dx / d) * cfg.decoySpeed * dt;
+      this.decoyZ += (dz / d) * cfg.decoySpeed * dt;
+      hollow.decoy = true;
+      hollow.targetX = this.decoyX;
+      hollow.targetZ = this.decoyZ;
+      if (this.decoyLeft <= 0) {
+        hollow.decoy = false;
+        this.particles.burst(this.decoyX, this.decoyZ, 1.6, false);
+        hollow.burnWithin(this.decoyX, this.decoyZ, cfg.decoyBurst);
+      }
+    }
+
+    // Beacons, and everything besides the lantern that burns this step.
+    if (cfg.beacons > 0) {
+      if (this.beacons.step(dt, player.pos)) {
+        lantern.kick(0.6);
+        this.events.emit('beacon', { count: this.beacons.litCount });
+      }
+      this.beacons.addBurners(hollow, cfg.beaconRadius, edge);
+    }
+    const wisps = cfg.wisps | 0;
+    if (wisps > 0) {
+      this.wispAngle += cfg.wispSpeed * dt;
+      for (let k = 0; k < wisps; k++) {
+        const a = this.wispAngle + (k * 6.2832) / wisps;
+        hollow.addBurner(px + Math.cos(a) * cfg.wispOrbit, pz + Math.sin(a) * cfg.wispOrbit, cfg.wispRadius, edge);
+      }
+    }
+    const patchR = cfg.afterburnSize * 0.5 * (1 + 0.4 * Math.max(0, cfg.afterburn - 1));
+    for (let k = 0; k < PATCHES; k++) {
+      if (this.patchT[k] <= 0) continue;
+      this.patchT[k] -= dt;
+      hollow.addBurner(this.patchX[k], this.patchZ[k], patchR, edge);
+    }
+
+    hollow.contactOn = this.timeScale > 0.99; // nothing hurts while the cards are up
+    this.spawner.step(dt, t, this.camera, player, hollow);
+    hollow.step(dt, this.time, player, lantern);
+    if (this.secondPending) {
+      this.secondPending = false;
+      lantern.kick(1.5);
+      this.post.flash = Math.max(this.post.flash, 0.5);
+      hollow.burnWithin(player.pos.x, player.pos.z, cfg.secondWindRadius);
+    }
+    if (this.state !== 'playing') return; // the last touch ended the run
+
+    this.pickups.step(dt, this.time, player.pos, this.onCollect, this.onTrail);
+    this.items.step(dt, t, player, lantern.radius);
+
+    if (this.frostLeft > 0) this.frostLeft -= dt;
+    if (this.scorchLeft > 0) this.scorchLeft -= dt;
+    if (this.powerLeft > 0) this.powerLeft -= dt;
+    const hud = this.hud;
+    hud.setClock(cfg.nightLength - t);
+    hud.setStats(this.embers, this.kills, this.beacons.litCount);
+    hud.setHealth(player.health / cfg.playerHealth);
+    hud.setOil(this.oil / cfg.oilTank, this.oilLow);
+    hud.setLevel(this.level, this.xp / this.need);
+    hud.setPower(POWER_LABELS[this.powerType], this.powerLeft / this.powerTotal, this.powerColor(this.powerType));
+    if (t >= cfg.nightLength) this.dawn();
+  }
+
+  powerColor(type) {
+    const cfg = this.cfg;
+    return type === WILDFIRE ? cfg.wildfireColor : type === FROST ? cfg.frostColor : type === THUNDER ? cfg.thunderColor : cfg.decoyColor;
   }
 
   render(dt) {
+    const cfg = this.cfg;
+    const sdt = dt * this.timeScale;
     this.clock += dt;
-    const lantern = this.player.lantern;
-    this.rig.update(dt, this.clock, this.player.pos, this.move.x, this.move.z);
-    lantern.update(dt, this.clock);
-    syncLantern(this.lightU, lantern);
-    this.hollow.update(this.clock);
-    this.world.update(dt, this.clock, this.camera.position, this.player.pos);
-    this.grass.update(this.clock, this.player.pos);
-    this.props.update(dt, this.player.pos);
+    this.simClock += sdt;
+    const player = this.player, lantern = player.lantern;
+    this.rig.update(dt, this.clock, player.pos, this.move.x, this.move.z);
+    // The pool sits where the lantern is this frame: its place is taken again from the figure
+    // here, after every step, and handed to the shaders unsmoothed.
+    lantern.updateWorld(player.pos, player.yaw);
+    lantern.update(sdt, this.simClock);
+    syncLantern(this.lightU, lantern, cfg);
+    this.hollow.update(this.simClock, cfg.lanternRadius * lantern.scale);
+    this.world.update(dt, this.clock, this.camera.position, player.pos);
+    this.grass.update(this.simClock, player.pos);
+    this.props.update(dt, player.pos);
+    if (cfg.beacons > 0) this.beacons.update(player.pos);
+    if (Math.abs(this.swellTarget - this.swell) > 0.002) {
+      this.swell = damp(this.swell, this.swellTarget, 0.6, dt);
+      this.applyNight();
+    }
+    this.drawLights();
     this.post.update(dt, this.clock);
     this.renderer.info.reset();
     this.post.render(dt);
-    if (this.debug) this.debug.frame(dt, this.renderer, this.hollow);
+    this.watchQuality(dt);
+    if (this.debug) this.debug.frame(dt, this.renderer, this.hollow, this);
   }
 
-  // Pushes the tunables that are not read every frame into the live objects.
+  // Everything drawn as a point of light this frame, and the two discs on the ground.
+  drawLights() {
+    const cfg = this.cfg;
+    const g = this.glints;
+    const time = this.simClock;
+    const player = this.player;
+    g.begin(cfg.fogNear, cfg.fogFar);
+    this.items.draw(time, g);
+    if (cfg.beacons > 0) this.beacons.draw(time, g);
+    const f = this.flameRGB;
+    if (this.state === 'playing') {
+      const wisps = cfg.wisps | 0;
+      for (let k = 0; k < wisps; k++) {
+        const a = this.wispAngle + (k * 6.2832) / wisps;
+        const x = player.pos.x + Math.cos(a) * cfg.wispOrbit, z = player.pos.z + Math.sin(a) * cfg.wispOrbit;
+        const fl = 0.8 + 0.2 * Math.sin(time * 17 + k * 2);
+        g.add(x, 1.0, z, 0.9, f[0] * 2, f[1] * 2, f[2] * 2, fl);
+        g.add(x, 1.0, z, 2.6, f[0], f[1] * 0.7, f[2] * 0.4, 0.35 * fl);
+      }
+      for (let k = 0; k < PATCHES; k++) {
+        const left = this.patchT[k];
+        if (left <= 0) continue;
+        const fl = Math.min(1, left * 2) * (0.7 + 0.3 * Math.sin(time * 13 + k * 1.7));
+        g.add(this.patchX[k], 0.3, this.patchZ[k], cfg.afterburnSize * 1.5, f[0] * 1.3, f[1] * 0.7, f[2] * 0.3, 0.8 * fl);
+      }
+      if (this.decoyLeft > 0) {
+        const d = this.decoyRGB;
+        const y = 1.3 + Math.sin(time * 3) * 0.2;
+        g.add(this.decoyX, y, this.decoyZ, 1.3, d[0] * 2, d[1] * 2, d[2] * 2, 1);
+        g.add(this.decoyX, y, this.decoyZ, 5, d[0], d[1], d[2], 0.35);
+      }
+    }
+    g.end();
+    const live = this.state === 'playing' || this.state === 'paused';
+    const frost = live ? Math.max(0, this.frostLeft / Math.max(0.1, cfg.frostTime)) : 0;
+    this.frostDisc.visible = frost > 0;
+    this.frostDisc.material.opacity = 0.2 * frost;
+    const scorch = live ? Math.max(0, this.scorchLeft / Math.max(0.1, cfg.scorchTime)) : 0;
+    this.scorchDisc.visible = scorch > 0;
+    this.scorchDisc.material.opacity = 0.7 * scorch;
+  }
+
+  // Adaptive quality. A watchdog on the measured frame rate: an average under the mark over the
+  // window halves the grass (once); under it again in a later window, the pixel ratio drops to
+  // 1 (once). Never lower than that. The steps taken are listed in the ?debug panel.
+  watchQuality(dt) {
+    const cfg = this.cfg;
+    if (cfg.adaptiveQuality <= 0 || this.qualityStep >= 2 || this.clock < 2) return;
+    this.qFrames++;
+    this.qTime += dt;
+    if (this.qTime < cfg.qualityWindow) return;
+    const fps = this.qFrames / this.qTime;
+    this.qFrames = 0;
+    this.qTime = 0;
+    if (fps >= cfg.qualityMinFps) return;
+    const at = `${this.clock.toFixed(0)} s, ${fps.toFixed(0)} fps`;
+    if (this.qualityStep === 0) {
+      this.qualityStep = 1;
+      this.grass.setQuality(0.5);
+      this.qualityLog.push(`grass halved (${at})`);
+    } else {
+      this.qualityStep = 2;
+      if (this.pixelRatio > 1) {
+        this.pixelRatio = 1;
+        this.renderer.setPixelRatio(1);
+        this.post.setPixelRatio(1);
+        this.setScale();
+        this.qualityLog.push(`pixel ratio 1 (${at})`);
+      } else {
+        this.qualityLog.push(`pixel ratio already 1 (${at})`);
+      }
+    }
+  }
+
+  // Pushes the tunables that are not read every frame into the live objects. The upgrades are
+  // applied again on top of the edited base.
   applyTunables() {
+    this.upgrades.apply(this.cfg);
+    this.readColors();
     this.world.applyTunables(this.scene);
-    applyLightTunables(this.lightU, this.cfg, this.world.lightDir);
     this.props.applyTunables();
     this.grass.applyTunables();
     this.player.applyTunables();
     this.hollow.applyTunables();
     this.particles.applyTunables();
+    this.items.applyTunables();
+    this.hud.showOil(this.cfg.oil > 0);
     this.rig.setSize(this.width, this.height);
     this.setScale();
+    this.applyNight();
   }
 }

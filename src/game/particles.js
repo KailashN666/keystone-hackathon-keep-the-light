@@ -2,11 +2,18 @@ import { AdditiveBlending, BufferGeometry, Color, DynamicDrawUsage, Float32Buffe
 import { lerp } from './util.js';
 
 // Soft round points sized in metres, faded by the fog, drawn additively. HDR colours bloom.
+// With LIT defined a point shows only where the lantern's light falls on it: dust is seen by
+// the light, it does not glow, so it never hangs lit in the dark where the lantern used to be.
 const EMBER_VERT = /* glsl */ `
 attribute vec3 aData;
 uniform float uScale;
 uniform float uFogNear;
 uniform float uFogFar;
+#ifdef LIT
+uniform vec3 uLantern;
+uniform float uPoolReach;
+uniform float uLanternPower;
+#endif
 varying float vAlpha;
 varying float vHeat;
 void main() {
@@ -14,6 +21,10 @@ void main() {
   float depth = -mvPosition.z;
   float fog = smoothstep(uFogNear, uFogFar, depth);
   vAlpha = aData.y * (1.0 - fog);
+#ifdef LIT
+  float ld = distance(position.xz, uLantern.xz);
+  vAlpha *= (1.0 - smoothstep(uPoolReach * 0.4, uPoolReach * 0.8, ld)) * min(uLanternPower, 1.5);
+#endif
   vHeat = aData.z;
   gl_PointSize = clamp(aData.x * uScale / max(depth, 0.1), 0.0, 64.0);
   gl_Position = projectionMatrix * mvPosition;
@@ -33,22 +44,32 @@ void main() {
   gl_FragColor = vec4(col, a * vAlpha);
 }`;
 
-export function createEmberMaterial(cool, hot, intensity) {
-  return new ShaderMaterial({
-    uniforms: {
-      uScale: { value: 1 },
-      uFogNear: { value: 20 },
-      uFogFar: { value: 60 },
-      uColorCool: { value: new Color(cool) },
-      uColorHot: { value: new Color(hot) },
-      uIntensity: { value: intensity },
-    },
+// lightU, when given, makes the points lit by the lantern (see above); it is the shared set of
+// light uniforms from shade.js.
+export function createEmberMaterial(cool, hot, intensity, lightU) {
+  const uniforms = {
+    uScale: { value: 1 },
+    uFogNear: { value: 20 },
+    uFogFar: { value: 60 },
+    uColorCool: { value: new Color(cool) },
+    uColorHot: { value: new Color(hot) },
+    uIntensity: { value: intensity },
+  };
+  const mat = new ShaderMaterial({
+    uniforms,
     vertexShader: EMBER_VERT,
     fragmentShader: EMBER_FRAG,
     transparent: true,
     depthWrite: false,
     blending: AdditiveBlending,
   });
+  if (lightU) {
+    uniforms.uLantern = lightU.uLantern;
+    uniforms.uPoolReach = lightU.uPoolReach;
+    uniforms.uLanternPower = lightU.uLanternPower;
+    mat.defines = { LIT: '' };
+  }
+  return mat;
 }
 
 // A fixed pool of points. Slots are recycled oldest first, so emitting never allocates.
@@ -115,7 +136,8 @@ export class ParticleSystem {
       pos[k + 1] += vel[k + 1] * dt;
       pos[k + 2] += vel[k + 2] * dt;
       data[k] = size0[i] * (0.7 + 0.3 * (1 - t));
-      data[k + 1] = Math.min(1, t * 8) * (1 - t);
+      // full brightness a sixth of a second after birth, whatever the lifetime, then a slow fade
+      data[k + 1] = Math.min(1, (maxLife[i] - life[i]) * 6) * (1 - t);
     }
     this.posAttr.needsUpdate = true;
     this.dataAttr.needsUpdate = true;
@@ -132,15 +154,17 @@ export class ParticleSystem {
   }
 }
 
-// Embers everywhere (denser near the lantern), death bursts, embers shed by burning Hollow,
-// and dust motes in the glow.
+// Embers everywhere (denser near the lantern), death bursts, embers shed by burning Skelms, the
+// trail of a collected ember, pale shards from the frozen, and dust motes in the glow.
 export class Particles {
-  constructor(scene, cfg) {
+  constructor(scene, cfg, lightU) {
     this.cfg = cfg;
     this.emberMat = createEmberMaterial(cfg.emberColor, cfg.emberHotColor, cfg.emberIntensity);
     this.embers = new ParticleSystem(scene, 1400, this.emberMat, 0.25, 0.6);
-    this.dustMat = createEmberMaterial('#9a7a58', '#e8c8a0', 1.4);
+    this.dustMat = createEmberMaterial('#9a7a58', '#e8c8a0', 1.4, lightU);
     this.dust = new ParticleSystem(scene, 360, this.dustMat, 0.02, 1.5);
+    this.shardMat = createEmberMaterial('#8fc4ff', '#f2fbff', 2.6);
+    this.shards = new ParticleSystem(scene, 320, this.shardMat, -1.2, 0.8);
     this.ambientAcc = 0;
     this.dustAcc = 0;
   }
@@ -149,16 +173,19 @@ export class Particles {
   setScale(pxPerMetre) {
     this.emberMat.uniforms.uScale.value = pxPerMetre;
     this.dustMat.uniforms.uScale.value = pxPerMetre;
+    this.shardMat.uniforms.uScale.value = pxPerMetre;
   }
 
-  burst(x, z, scale) {
+  // The burst of a death: embers, or pale shards when the skelm died frozen.
+  burst(x, z, scale, pale) {
     const cfg = this.cfg;
-    const n = Math.round(lerp(cfg.burstMin, cfg.burstMax, Math.random()));
+    const sys = pale ? this.shards : this.embers;
+    const n = Math.round(lerp(cfg.burstMin, cfg.burstMax, Math.random()) * Math.min(2, Math.max(0.6, scale)));
     for (let k = 0; k < n; k++) {
       const a = Math.random() * 6.283;
       const r = Math.random() * 0.4 * scale;
       const sp = 0.4 + Math.random() * 1.8;
-      this.embers.emit(
+      sys.emit(
         x + Math.cos(a) * r, 0.3 + Math.random() * 1.9 * scale, z + Math.sin(a) * r,
         Math.cos(a) * sp, 1.2 + Math.random() * 2.4, Math.sin(a) * sp,
         0.7 + Math.random() * 0.8, 0.06 + Math.random() * 0.07, 0.5 + Math.random() * 0.5
@@ -167,36 +194,47 @@ export class Particles {
   }
 
   shed(x, y, z) {
-    this.embers.emit(x, y, z, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.6, 0.05 + Math.random() * 0.04, 0.4 + Math.random() * 0.6);
+    this.embers.emit(x, y, z, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.6, 0.06 + Math.random() * 0.05, 0.4 + Math.random() * 0.6);
   }
 
-  ambient(cx, cz, rMin, rMax) {
+  // A spark left behind by an ember flying to the player.
+  trail(x, y, z) {
+    this.embers.emit(x, y, z, 0, 0.3, 0, 0.3 + Math.random() * 0.15, 0.09, 0.9);
+  }
+
+  ambient(cx, cz, rMin, rMax, vx, vz, life) {
     const a = Math.random() * 6.283;
     const r = rMin + (rMax - rMin) * Math.sqrt(Math.random());
     this.embers.emit(
       cx + Math.cos(a) * r, 0.05 + Math.random() * 0.6, cz + Math.sin(a) * r,
-      (Math.random() - 0.5) * 0.3, 0.3 + Math.random() * 0.6, (Math.random() - 0.5) * 0.3,
-      2.5 + Math.random() * 2.5, 0.035 + Math.random() * 0.04, 0.3 + Math.random() * 0.6
+      vx + (Math.random() - 0.5) * 0.3, 0.3 + Math.random() * 0.6, vz + (Math.random() - 0.5) * 0.3,
+      (2.5 + Math.random() * 2.5) * life, 0.035 + Math.random() * 0.04, 0.3 + Math.random() * 0.6
     );
   }
 
-  step(dt, time, playerPos, lanternPos, lit) {
+  // velX, velZ is the player's velocity: what is born in the light is born a little ahead of a
+  // runner, drifts with them at first and lives a shorter life while they run, so the light's
+  // sparks sit on the lantern and never hang as a bright cloud where it used to be.
+  step(dt, time, playerPos, lanternPos, lit, velX, velZ, radius) {
     const cfg = this.cfg;
+    const lead = 0.3;
+    const life = velX * velX + velZ * velZ > 1 ? 0.4 : 1;
+    const lx = lanternPos.x + velX * lead, lz = lanternPos.z + velZ * lead;
     this.ambientAcc += cfg.ambientEmberRate * dt;
     while (this.ambientAcc >= 1) {
       this.ambientAcc -= 1;
-      if (lit && Math.random() < 0.65) this.ambient(lanternPos.x, lanternPos.z, 0.3, 3.6);
-      else this.ambient(playerPos.x, playerPos.z, 4, 24);
+      if (lit && Math.random() < 0.65) this.ambient(lx, lz, 0.3, radius * 0.9, velX * 0.6, velZ * 0.6, life);
+      else this.ambient(playerPos.x, playerPos.z, radius, 24, 0, 0, 1);
     }
     if (lit) {
       this.dustAcc += cfg.dustRate * dt;
       while (this.dustAcc >= 1) {
         this.dustAcc -= 1;
         const a = Math.random() * 6.283;
-        const r = 0.3 + 3.2 * Math.sqrt(Math.random());
+        const r = 0.3 + radius * 0.8 * Math.sqrt(Math.random());
         const size = cfg.dustSize * (0.6 + Math.random() * 0.8);
         this.dust.emit(
-          lanternPos.x + Math.cos(a) * r, 0.2 + Math.random() * 1.8, lanternPos.z + Math.sin(a) * r,
+          lx + Math.cos(a) * r, 0.2 + Math.random() * 1.8, lz + Math.sin(a) * r,
           (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.2,
           3 + Math.random() * 3, size, Math.random()
         );
@@ -204,15 +242,21 @@ export class Particles {
     }
     this.embers.step(dt, time, 0.35);
     this.dust.step(dt, time, 0.12);
-    this.emberMat.uniforms.uFogNear.value = cfg.fogNear;
-    this.emberMat.uniforms.uFogFar.value = cfg.fogFar;
-    this.dustMat.uniforms.uFogNear.value = cfg.fogNear;
-    this.dustMat.uniforms.uFogFar.value = cfg.fogFar;
+    this.shards.step(dt, time, 0.1);
+    this.setFog(this.emberMat, cfg);
+    this.setFog(this.dustMat, cfg);
+    this.setFog(this.shardMat, cfg);
+  }
+
+  setFog(mat, cfg) {
+    mat.uniforms.uFogNear.value = cfg.fogNear;
+    mat.uniforms.uFogFar.value = cfg.fogFar;
   }
 
   clear() {
     this.embers.clear();
     this.dust.clear();
+    this.shards.clear();
   }
 
   applyTunables() {

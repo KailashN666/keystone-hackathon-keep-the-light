@@ -7,7 +7,7 @@ import { damp, lerp, radialSprite } from './util.js';
 
 // The one warm light: a carried lantern with a point light (for the Lambert props and the mist), an
 // additive glow and a faint disc on the grass. The pool itself is computed in the ground and
-// grass shaders from worldPos and flicker, see shade.js.
+// grass shaders from worldPos, flicker and shown, see shade.js.
 export class Lantern {
   constructor(playerGroup, cfg) {
     this.cfg = cfg;
@@ -16,6 +16,11 @@ export class Lantern {
     this.lit = 1; // 1 burning, 0 out; eases toward litTarget
     this.litTarget = 1;
     this.flicker = 1; // the combined brightness this frame, for anything that wants to follow it
+    this.scale = 1; // the radius this step as a multiple of the config radius: oil, streak, powers
+    this.shown = 1; // the spread the eye sees, as a multiple of the base pool; eases toward the above
+    this.bright = 1; // brightness from the oil left, 1 with a full tank
+    this.hot = false; // true during a flare: everything inside burns at the centre rate
+    this.flash = 0; // a short flare of the flame: a streak, a can of oil, a beacon
 
     this.group = new Group();
     this.group.position.set(cfg.lanternSide, cfg.lanternHeight, cfg.lanternForward);
@@ -69,6 +74,22 @@ export class Lantern {
     playerGroup.add(this.disc);
   }
 
+  // The burning radius this step: the config radius (with the run's upgrades) times the scale.
+  get radius() {
+    return this.cfg.lanternRadius * this.scale;
+  }
+
+  reset() {
+    this.dim = 1;
+    this.lit = 1;
+    this.litTarget = 1;
+    this.scale = 1;
+    this.shown = this.cfg.lanternSpread || 1;
+    this.bright = 1;
+    this.hot = false;
+    this.flash = 0;
+  }
+
   // Where the light is in the world, from the figure's position and facing.
   updateWorld(playerPos, yaw) {
     const cfg = this.cfg;
@@ -84,33 +105,46 @@ export class Lantern {
   // Damage per second to something at 2D distance d from the light's centre; 0 outside it.
   damageAt(d) {
     const cfg = this.cfg;
-    if (d >= cfg.lanternRadius || this.lit < 0.5) return 0;
-    return lerp(cfg.lanternDamageCentre, cfg.lanternDamageEdge, d / cfg.lanternRadius);
+    const r = cfg.lanternRadius * this.scale;
+    if (d >= r || this.lit < 0.5) return 0;
+    if (this.hot) return cfg.lanternDamageCentre;
+    return lerp(cfg.lanternDamageCentre, cfg.lanternDamageEdge, d / r);
   }
 
   hit() {
     this.dim = this.cfg.lanternDimOnHit;
   }
 
+  // A short flare of the flame, 0 to about 1.5.
+  kick(amount) {
+    this.flash = Math.max(this.flash, amount);
+  }
+
   setLit(on) {
     this.litTarget = on ? 1 : 0;
   }
 
-  // Visual update, every rendered frame.
+  // Visual update, every rendered frame. dt and time are the simulation's, so the flicker slows
+  // with the world.
   update(dt, time) {
     const cfg = this.cfg;
     this.dim = damp(this.dim, 1, 3, dt);
     this.lit = damp(this.lit, this.litTarget, this.litTarget > this.lit ? 2.5 : 1.5, dt);
+    this.flash = damp(this.flash, 0, 4, dt);
+    this.shown = damp(this.shown, (cfg.lanternSpread || 1) * this.scale, 12, dt);
     const f = 1 + cfg.lanternFlicker * (Math.sin(time * 13.1) * 0.5 + Math.sin(time * 7.7 + 1.3) * 0.3 + Math.sin(time * 31.3 + 0.7) * 0.2);
-    const k = f * this.dim * this.lit;
+    const k = f * this.dim * this.lit * this.bright * (1 + this.flash * 0.5);
+    const s = this.shown;
     this.flicker = k;
     this.light.intensity = cfg.lanternIntensity * k; // never hidden: a change in the light count would recompile every shader
-    this.light.distance = cfg.lanternDistance;
-    this.glowMat.opacity = cfg.lanternGlowOpacity * k;
-    this.discMat.opacity = cfg.lanternDiscOpacity * k;
-    const fs = Math.max(0.001, Math.min(1.2, k));
+    this.light.distance = cfg.lanternDistance * s;
+    this.glowMat.opacity = Math.min(1, cfg.lanternGlowOpacity * k);
+    this.discMat.opacity = Math.min(1, cfg.lanternDiscOpacity * k);
+    this.glow.scale.setScalar(cfg.lanternGlowSize * s);
+    this.disc.scale.setScalar(cfg.lanternDiscSize * s);
+    const fs = Math.max(0.001, Math.min(1.2, k)) * (1 + this.flash * 0.8);
     this.flame.scale.set(fs, fs * 1.6, fs);
-    this.flameMat.color.set(cfg.flameColor).multiplyScalar(4 * fs);
+    this.flameMat.color.set(cfg.flameColor).multiplyScalar(4 * Math.min(fs, 2));
     this.group.rotation.x = Math.sin(time * 2.1) * 0.04;
   }
 
@@ -118,9 +152,6 @@ export class Lantern {
     const cfg = this.cfg;
     this.group.position.set(cfg.lanternSide, cfg.lanternHeight, cfg.lanternForward);
     this.disc.position.set(cfg.lanternSide, 0.03, cfg.lanternForward);
-    this.disc.scale.setScalar(cfg.lanternDiscSize);
-    this.glow.scale.setScalar(cfg.lanternGlowSize);
-    this.light.distance = cfg.lanternDistance;
     this.light.decay = cfg.lanternDecay;
     this.light.color.set(cfg.lanternColor);
     this.glowMat.color.set(cfg.lanternColor);
