@@ -1,4 +1,4 @@
-// Every overlay is HTML over the canvas: the title, the top bar, pause, death and dawn.
+// Every overlay is HTML over the canvas: the title, the top bar, the intro line, pause, death and dawn.
 function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -17,12 +17,14 @@ function formatTime(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+const TITLE_FADE = 700; // ms, matches the transition in style.css
+
 export class Hud {
   constructor(root, title) {
     this.root = el('div', 'hud');
     root.append(this.root);
 
-    this.top = el('div', 'hud-top');
+    this.top = el('div', 'hud-top off');
     const health = el('div', 'health');
     this.healthFill = el('div', 'health-fill');
     health.append(this.healthFill);
@@ -37,15 +39,17 @@ export class Hud {
     this.top.append(health, this.clock, stats, this.pauseBtn);
     this.root.append(this.top);
 
+    // The one line that tells a new player what to do, in the lower third for a few seconds.
+    this.intro = el('p', 'intro', 'Hold to walk. Keep the lantern lit until dawn.');
+    this.root.append(this.intro);
+
     this.titleEl = this.overlay('title');
     const head = el('div', 'title-head');
     head.append(el('h1', 'game-title', title), el('p', 'tagline', 'Keep the last lantern lit through one night on the veld.'));
     const foot = el('div', 'title-foot');
-    foot.append(
-      el('p', 'cue', 'click or tap to begin'),
-      el('p', 'controls', 'WASD or arrows to walk, or hold the mouse or a finger and walk toward it. The lantern burns whatever enters its light. Space pauses.')
-    );
+    foot.append(el('p', 'cue', 'click or tap to begin'), el('p', 'cue-sub', 'arrows or hold the mouse to walk'));
     this.titleEl.append(head, foot);
+    this.titleTimer = 0;
 
     this.pausedEl = this.overlay('paused');
     this.pausedEl.append(el('h2', 'heading', 'Paused'), el('p', 'cue', 'space or tap to continue'));
@@ -99,11 +103,27 @@ export class Hud {
   }
 
   show(state) {
-    this.titleEl.classList.toggle('hidden', state !== 'title');
+    if (state === 'title') {
+      clearTimeout(this.titleTimer);
+      this.titleEl.classList.remove('hidden', 'fading');
+    } else if (!this.titleEl.classList.contains('hidden') && !this.titleEl.classList.contains('fading')) {
+      // the title fades rather than vanishing; the camera sweep happens under it
+      this.titleEl.classList.add('fading');
+      this.titleTimer = setTimeout(() => {
+        this.titleEl.classList.add('hidden');
+        this.titleEl.classList.remove('fading');
+      }, TITLE_FADE);
+    }
     this.pausedEl.classList.toggle('hidden', state !== 'paused');
     this.deadEl.classList.toggle('hidden', state !== 'dead');
     this.dawnEl.classList.toggle('hidden', state !== 'dawn');
-    this.top.classList.toggle('hidden', !(state === 'playing' || state === 'paused'));
+    this.top.classList.toggle('off', !(state === 'playing' || state === 'paused'));
+  }
+
+  showIntro() {
+    this.intro.classList.remove('show');
+    void this.intro.offsetWidth; // restart the animation if it ran before
+    this.intro.classList.add('show');
   }
 
   setHealth(frac) {

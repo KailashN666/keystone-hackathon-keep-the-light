@@ -3,7 +3,7 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry, Quaternion, TorusGeometry, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { lerp, seededRandom } from './util.js';
+import { cellSeed, lerp, seededRandom } from './util.js';
 
 const UP = new Vector3(0, 1, 0);
 const _m = new Matrix4();
@@ -12,6 +12,8 @@ const _v = new Vector3();
 const _s = new Vector3();
 const _e = new Euler();
 const TOWER_HEIGHT = 10;
+const CAP = { pumps: 10, aloes: 180, trees: 70, walls: 120 };
+const HOUSE = { x: -7, z: 40, yaw: 0.2 };
 
 // Scale, rotate (Euler, given order) and translate a fresh geometry in place.
 function placed(geo, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1, order = 'XYZ') {
@@ -100,23 +102,6 @@ export function buildDeadTree(rng) {
   return mergeGeometries(parts);
 }
 
-// Low stone walls in rough circles, each with a gap for a gate.
-export function buildKraals(rng, kraals) {
-  const parts = [];
-  for (const k of kraals) {
-    const segs = 12;
-    const gap = Math.floor(rng() * segs);
-    const segLen = ((Math.PI * 2 * k.r) / segs) * 0.97;
-    for (let i = 0; i < segs; i++) {
-      if (i === gap || i === (gap + 1) % segs) continue;
-      const am = ((i + 0.5) / segs) * Math.PI * 2;
-      const h = 0.55 + rng() * 0.3;
-      parts.push(placed(new BoxGeometry(segLen, h, 0.7), k.x + Math.cos(am) * k.r, h / 2, k.z + Math.sin(am) * k.r, 0, -am - Math.PI / 2, 0));
-    }
-  }
-  return mergeGeometries(parts);
-}
-
 // A Karoo farmhouse facing -Z: body, gable roof, chimney, a stoep with posts.
 export function buildFarmhouse() {
   const parts = [placed(new BoxGeometry(9, 3.2, 5.5), 0, 1.6, 0)];
@@ -146,69 +131,160 @@ export function buildWindows() {
   return mergeGeometries(parts);
 }
 
+// Silhouettes across an endless veld. Every repeated prop is one InstancedMesh; a grid of cells
+// around the player decides what stands where, each cell seeded by its coordinates, so the same
+// windpump is always on the same rise. The two windpumps the title camera frames and the
+// farmhouse are fixed. The start is a clearing.
 export class Props {
   constructor(scene, cfg) {
     this.cfg = cfg;
     const rng = seededRandom(777);
-    const mat = new MeshLambertMaterial({ color: new Color(cfg.propColor) });
+    const mat = (this.mat = new MeshLambertMaterial({ color: new Color(cfg.propColor) }));
     this.group = new Group();
     scene.add(this.group);
 
-    // Windpumps: two framed by the title camera, four more across the veld.
-    this.pumps = [{ x: 14, z: 30, yaw: 0.3 }, { x: -20, z: 44, yaw: -0.5 }];
-    for (let k = 0; k < 4; k++) this.pumps.push(this.scatter(rng, 45, 200));
-    const towerGeo = buildWindpumpTower();
-    const towers = this.pumps.map((p) => placed(towerGeo.clone(), p.x, 0, p.z, 0, p.yaw, 0));
-    this.group.add(new Mesh(mergeGeometries(towers), mat));
-    this.wheels = new InstancedMesh(buildWindpumpWheel(), mat, this.pumps.length);
-    this.wheels.frustumCulled = false;
-    this.spin = this.pumps.map(() => rng() * 6.28);
-    this.spinSpeed = this.pumps.map(() => 0.6 + rng() * 0.8);
-    this.group.add(this.wheels);
-
-    this.group.add(this.instanced(buildAloe(rng), mat, 48, rng, 18, 210, 0.7, 1.4));
-    this.group.add(this.instanced(buildDeadTree(rng), mat, 16, rng, 20, 220, 0.8, 1.4));
-
-    const kraals = [];
-    for (let k = 0; k < 5; k++) {
-      const p = this.scatter(rng, 30, 200);
-      kraals.push({ x: p.x, z: p.z, r: 6 + rng() * 4 });
+    this.fixedPumps = [{ x: 14, z: 30, yaw: 0.3 }, { x: -20, z: 44, yaw: -0.5 }];
+    this.towers = this.instanced(buildWindpumpTower(), mat, CAP.pumps);
+    this.wheels = this.instanced(buildWindpumpWheel(), mat, CAP.pumps);
+    this.aloes = this.instanced(buildAloe(rng), mat, CAP.aloes);
+    this.trees = this.instanced(buildDeadTree(rng), mat, CAP.trees);
+    this.walls = this.instanced(new BoxGeometry(1, 1, 1), mat, CAP.walls);
+    this.pumps = []; // { x, z, yaw } per used tower slot
+    this.spin = new Float32Array(CAP.pumps);
+    this.spinSpeed = new Float32Array(CAP.pumps);
+    for (let i = 0; i < CAP.pumps; i++) {
+      this.spin[i] = rng() * 6.28;
+      this.spinSpeed[i] = 0.6 + rng() * 0.8;
     }
-    this.group.add(new Mesh(buildKraals(rng, kraals), mat));
 
     const house = new Mesh(buildFarmhouse(), mat);
-    house.position.set(-7, 0, 40);
-    house.rotation.y = 0.2;
+    house.position.set(HOUSE.x, 0, HOUSE.z);
+    house.rotation.y = HOUSE.yaw;
     this.group.add(house);
-    this.windowMat = new MeshBasicMaterial({ fog: false });
+    // The windows are fogged like the house, so they never float alone when the house has
+    // dissolved; they start bright enough to glow through the fog at the title distance.
+    this.windowMat = new MeshBasicMaterial();
     this.windowMat.color.set(cfg.windowColor).multiplyScalar(cfg.windowIntensity);
     const windows = new Mesh(buildWindows(), this.windowMat);
     windows.position.copy(house.position);
     windows.rotation.copy(house.rotation);
     this.group.add(windows);
+
+    this.pcx = 0x7fffffff;
+    this.pcz = 0x7fffffff;
   }
 
-  // A seeded point in the annulus between rMin and rMax, outside the start clearing.
-  scatter(rng, rMin, rMax) {
-    const a = rng() * Math.PI * 2;
-    const r = rMin + (rMax - rMin) * Math.sqrt(rng());
-    return { x: Math.cos(a) * r, z: Math.sin(a) * r, yaw: rng() * Math.PI * 2 };
-  }
-
-  instanced(geo, mat, count, rng, rMin, rMax, sMin, sMax) {
-    const mesh = new InstancedMesh(geo, mat, count);
+  instanced(geo, mat, cap) {
+    const mesh = new InstancedMesh(geo, mat, cap);
     mesh.frustumCulled = false;
-    for (let i = 0; i < count; i++) {
-      const p = this.scatter(rng, rMin, rMax);
-      const s = lerp(sMin, sMax, rng());
-      _m.compose(_v.set(p.x, 0, p.z), _q.setFromEuler(_e.set(0, p.yaw, 0, 'XYZ')), _s.set(s, s, s));
-      mesh.setMatrixAt(i, _m);
-    }
+    mesh.count = 0;
+    this.group.add(mesh);
     return mesh;
   }
 
-  update(dt) {
-    const speed = this.cfg.windpumpSpin;
+  // Too close to the start clearing, the farmhouse or a fixed windpump.
+  blocked(x, z, keepOut) {
+    if (x * x + z * z < keepOut * keepOut) return true;
+    const hx = x - HOUSE.x, hz = z - HOUSE.z;
+    if (hx * hx + hz * hz < 13 * 13) return true;
+    for (const p of this.fixedPumps) {
+      const dx = x - p.x, dz = z - p.z;
+      if (dx * dx + dz * dz < 8 * 8) return true;
+    }
+    return false;
+  }
+
+  place(mesh, x, z, yaw, s) {
+    if (mesh.count >= mesh.instanceMatrix.count) return false;
+    _m.compose(_v.set(x, 0, z), _q.setFromEuler(_e.set(0, yaw, 0, 'XYZ')), _s.set(s, s, s));
+    mesh.setMatrixAt(mesh.count++, _m);
+    return true;
+  }
+
+  addPump(x, z, yaw) {
+    if (this.pumps.length >= CAP.pumps) return;
+    this.place(this.towers, x, z, yaw, 1);
+    this.pumps.push({ x, z, yaw });
+  }
+
+  // Low stone walls in a rough circle with a gap for a gate, as scaled unit boxes.
+  addKraal(rng, x, z) {
+    const r = 5 + rng() * 4;
+    const segs = 12;
+    const gap = Math.floor(rng() * segs);
+    const segLen = ((Math.PI * 2 * r) / segs) * 0.97;
+    for (let i = 0; i < segs; i++) {
+      if (i === gap || i === (gap + 1) % segs) continue;
+      if (this.walls.count >= CAP.walls) return;
+      const am = ((i + 0.5) / segs) * Math.PI * 2;
+      const h = 0.55 + rng() * 0.3;
+      _m.compose(
+        _v.set(x + Math.cos(am) * r, h / 2, z + Math.sin(am) * r),
+        _q.setFromEuler(_e.set(0, -am - Math.PI / 2, 0, 'XYZ')),
+        _s.set(segLen, h, 0.7)
+      );
+      this.walls.setMatrixAt(this.walls.count++, _m);
+    }
+  }
+
+  // The contents of one cell, from its seed: a few aloes, sometimes a dead tree, now and then
+  // a kraal or a windpump.
+  fillCell(cx, cz) {
+    const cfg = this.cfg;
+    const C = cfg.propCell;
+    const rng = seededRandom(cellSeed(cx, cz, 7));
+    const density = cfg.propDensity;
+    const r = rng();
+    const aloes = Math.round((r < 0.3 ? 0 : r < 0.75 ? 1 : 2) * density);
+    for (let k = 0; k < aloes; k++) {
+      const x = (cx + rng()) * C, z = (cz + rng()) * C;
+      const yaw = rng() * 6.283, s = lerp(0.7, 1.4, rng());
+      if (!this.blocked(x, z, 14)) this.place(this.aloes, x, z, yaw, s);
+    }
+    if (rng() < 0.35 * density) {
+      const x = (cx + rng()) * C, z = (cz + rng()) * C;
+      const yaw = rng() * 6.283, s = lerp(0.8, 1.4, rng());
+      if (!this.blocked(x, z, 16)) this.place(this.trees, x, z, yaw, s);
+    }
+    if (rng() < 0.12 * density) {
+      const x = (cx + 0.5) * C, z = (cz + 0.5) * C;
+      if (!this.blocked(x, z, 24)) this.addKraal(rng, x, z);
+    }
+    if (rng() < 0.1 * density) {
+      const x = (cx + 0.2 + rng() * 0.6) * C, z = (cz + 0.2 + rng() * 0.6) * C;
+      if (!this.blocked(x, z, 30)) this.addPump(x, z, rng() * 6.283);
+    }
+  }
+
+  // Rebuilds every instance for the cells around the player. Cheap: a few hundred matrices.
+  rebuild(pcx, pcz) {
+    const N = this.cfg.propField | 0, half = N >> 1;
+    this.towers.count = 0;
+    this.aloes.count = 0;
+    this.trees.count = 0;
+    this.walls.count = 0;
+    this.pumps.length = 0;
+    for (const p of this.fixedPumps) this.addPump(p.x, p.z, p.yaw);
+    for (let dz = -half; dz <= half; dz++) {
+      for (let dx = -half; dx <= half; dx++) this.fillCell(pcx + dx, pcz + dz);
+    }
+    this.wheels.count = this.pumps.length;
+    this.towers.instanceMatrix.needsUpdate = true;
+    this.aloes.instanceMatrix.needsUpdate = true;
+    this.trees.instanceMatrix.needsUpdate = true;
+    this.walls.instanceMatrix.needsUpdate = true;
+  }
+
+  update(dt, playerPos) {
+    const cfg = this.cfg;
+    const C = cfg.propCell;
+    const pcx = Math.floor(playerPos.x / C), pcz = Math.floor(playerPos.z / C);
+    if (pcx !== this.pcx || pcz !== this.pcz) {
+      this.pcx = pcx;
+      this.pcz = pcz;
+      this.rebuild(pcx, pcz);
+    }
+    const speed = cfg.windpumpSpin;
     for (let i = 0; i < this.pumps.length; i++) {
       const p = this.pumps[i];
       this.spin[i] += dt * speed * this.spinSpeed[i];
@@ -221,6 +297,9 @@ export class Props {
   }
 
   applyTunables() {
-    this.windowMat.color.set(this.cfg.windowColor).multiplyScalar(this.cfg.windowIntensity);
+    const cfg = this.cfg;
+    this.windowMat.color.set(cfg.windowColor).multiplyScalar(cfg.windowIntensity);
+    this.mat.color.set(cfg.propColor);
+    this.pcx = 0x7fffffff; // density may have changed: rebuild on the next frame
   }
 }

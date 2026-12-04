@@ -14,9 +14,11 @@ export class Spawner {
     this.acc = 0;
   }
 
-  // Spawns per second at this point of the night, linear from start to end.
+  // Spawns per second at this point of the night: a low grace rate for the first seconds, so the
+  // first minute teaches instead of kills, then linear from start to end.
   rate(elapsed) {
     const cfg = this.cfg;
+    if (elapsed < cfg.spawnGraceTime) return cfg.spawnGraceRate;
     return lerp(cfg.spawnRateStart, cfg.spawnRateEnd, clamp(elapsed / cfg.nightLength, 0, 1));
   }
 

@@ -58,6 +58,42 @@ body {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
+  transition: opacity 1s ease;
+}
+
+/* the bar fades in with the intro line and is gone at once on an end screen */
+.hud-top.off {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0s 0.3s;
+}
+
+/* the line that tells a new player what to do, in the lower third */
+.intro {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 26%;
+  margin: 0;
+  text-align: center;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: clamp(1.1rem, 3.2vw, 1.7rem);
+  letter-spacing: 0.08em;
+  color: #f6e7c8;
+  text-shadow: 0 0 18px rgba(255, 170, 80, 0.3), 0 2px 10px rgba(0, 0, 0, 0.9);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.intro.show {
+  animation: intro 4.8s ease forwards;
+}
+
+@keyframes intro {
+  0% { opacity: 0; transform: translateY(8px); }
+  12% { opacity: 1; transform: none; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .health {
@@ -136,6 +172,12 @@ body {
   padding-bottom: calc(clamp(28px, 7vh, 64px) + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, rgba(5, 6, 14, 0.4) 0%, rgba(5, 6, 14, 0) 32%, rgba(5, 6, 14, 0) 62%, rgba(5, 6, 14, 0.6) 100%);
   cursor: pointer;
+  transition: opacity 0.7s ease;
+}
+
+.overlay-title.fading {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .game-title {
@@ -171,12 +213,12 @@ body {
   animation: breathe 2.4s ease-in-out infinite;
 }
 
-.controls {
-  margin: 1em auto 0;
-  max-width: 36em;
-  font-size: clamp(0.78rem, 2.2vw, 0.95rem);
-  line-height: 1.5;
-  color: rgba(239, 230, 214, 0.5);
+.cue-sub {
+  margin: 0.7em 0 0;
+  font-size: clamp(0.8rem, 2.2vw, 0.95rem);
+  letter-spacing: 0.14em;
+  color: rgba(239, 230, 214, 0.55);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
 @keyframes breathe {

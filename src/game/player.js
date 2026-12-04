@@ -1,9 +1,8 @@
-import {
-  BoxGeometry, Color, CylinderGeometry, Group, Mesh, MeshLambertMaterial, Quaternion, SphereGeometry, Vector3,
-} from 'three';
+import { BoxGeometry, CylinderGeometry, Group, Mesh, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dampAngle } from './util.js';
 import { Lantern } from './lantern.js';
+import { createFigureMaterial } from './hollowMesh.js';
 
 const UP = new Vector3(0, 1, 0);
 const _q = new Quaternion();
@@ -49,7 +48,7 @@ export function buildFigure(cfg) {
 }
 
 export class Player {
-  constructor(scene, cfg) {
+  constructor(scene, cfg, lightU) {
     this.cfg = cfg;
     this.pos = new Vector3();
     this.yaw = 0;
@@ -58,7 +57,9 @@ export class Player {
     this.bob = 0;
     this.group = new Group();
     scene.add(this.group);
-    this.mesh = new Mesh(buildFigure(cfg), new MeshLambertMaterial({ color: new Color('#2a2420') }));
+    // The same shader as the Hollow, in its figure form: lit by the moon and by its own lantern.
+    this.material = createFigureMaterial(cfg, lightU);
+    this.mesh = new Mesh(buildFigure(cfg), this.material);
     this.group.add(this.mesh);
     this.lantern = new Lantern(this.group, cfg);
     this.reset();
@@ -103,5 +104,11 @@ export class Player {
     this.health = Math.max(0, this.health - amount);
     this.lantern.hit();
     return this.health <= 0;
+  }
+
+  applyTunables() {
+    this.material.uniforms.uBodyColor.value.set(this.cfg.figureColor);
+    this.material.uniforms.uRimColor.value.set(this.cfg.hollowRimColor);
+    this.lantern.applyTunables();
   }
 }

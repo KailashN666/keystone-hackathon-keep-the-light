@@ -6,7 +6,7 @@ them. Survive five minutes until dawn. A browser game built for the Keystone tea
 
 ## Controls
 
-- WASD or the arrow keys to walk.
+- The arrow keys or WASD to walk, from the first second: no click needed first.
 - Or hold the mouse button or a finger anywhere: the figure walks toward the pointer.
 - No aiming, no attack button. The lantern burns whatever enters its light, hotter near the centre.
 - Space pauses (Escape and the small button at the top right also pause).

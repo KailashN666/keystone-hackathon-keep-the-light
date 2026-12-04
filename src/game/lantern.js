@@ -5,7 +5,9 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { damp, lerp, radialSprite } from './util.js';
 
-// The one warm light: a carried lantern with a point light, an additive glow and a disc on the grass.
+// The one warm light: a carried lantern with a point light (for the Lambert props and the mist), an
+// additive glow and a faint disc on the grass. The pool itself is computed in the ground and
+// grass shaders from worldPos and flicker, see shade.js.
 export class Lantern {
   constructor(playerGroup, cfg) {
     this.cfg = cfg;
@@ -41,7 +43,7 @@ export class Lantern {
     this.group.add(this.light);
 
     this.glowMat = new SpriteMaterial({
-      map: radialSprite(128, 2.2),
+      map: radialSprite(128, 3.0), // soft: most of the sprite is a faint haze
       color: new Color(cfg.lanternColor),
       blending: AdditiveBlending,
       transparent: true,
@@ -53,7 +55,7 @@ export class Lantern {
     this.group.add(this.glow);
 
     this.discMat = new MeshBasicMaterial({
-      map: radialSprite(128, 1.6),
+      map: radialSprite(128, 2.0),
       color: new Color(cfg.lanternColor),
       blending: AdditiveBlending,
       transparent: true,
@@ -103,6 +105,7 @@ export class Lantern {
     const k = f * this.dim * this.lit;
     this.flicker = k;
     this.light.intensity = cfg.lanternIntensity * k; // never hidden: a change in the light count would recompile every shader
+    this.light.distance = cfg.lanternDistance;
     this.glowMat.opacity = cfg.lanternGlowOpacity * k;
     this.discMat.opacity = cfg.lanternDiscOpacity * k;
     const fs = Math.max(0.001, Math.min(1.2, k));

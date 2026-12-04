@@ -2,6 +2,7 @@ import { Scene, WebGLRenderer } from 'three';
 import { CONFIG } from './config.js';
 import { World } from './world.js';
 import { Props } from './props.js';
+import { Grass } from './grass.js';
 import { Player } from './player.js';
 import { Hollow } from './hollow.js';
 import { Spawner } from './spawner.js';
@@ -12,6 +13,7 @@ import { Post } from './post.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Debug } from './debug.js';
+import { applyLightTunables, createLightUniforms, syncLantern } from './shade.js';
 
 const STEP = 1 / 60; // the simulation runs at a fixed 60 Hz
 const MAX_DELTA = 0.1; // a hidden tab never teleports the horde
@@ -31,10 +33,14 @@ export class Game {
     container.append(this.renderer.domElement);
 
     this.scene = new Scene();
-    this.world = new World(this.scene, cfg);
+    // The moon and the lantern as uniforms shared by the ground, grass, Hollow and figure shaders.
+    this.lightU = createLightUniforms(cfg);
+    this.world = new World(this.scene, cfg, this.lightU);
+    applyLightTunables(this.lightU, cfg, this.world.lightDir);
     this.props = new Props(this.scene, cfg);
-    this.player = new Player(this.scene, cfg);
-    this.hollow = new Hollow(this.scene, cfg);
+    this.grass = new Grass(this.scene, cfg, this.lightU, this.world.macro, this.width);
+    this.player = new Player(this.scene, cfg, this.lightU);
+    this.hollow = new Hollow(this.scene, cfg, this.lightU);
     this.spawner = new Spawner(cfg);
     this.particles = new Particles(this.scene, cfg);
     this.pickups = new Pickups(this.scene, cfg);
@@ -49,6 +55,7 @@ export class Game {
     this.time = 0; // simulation time
     this.clock = 0; // render time, keeps flickering while paused
     this.elapsed = 0; // seconds into the night
+    this.fleeLeft = 0; // seconds the title crowd still backs away after begin
     this.kills = 0;
     this.embers = 0;
     this.acc = 0;
@@ -106,6 +113,7 @@ export class Game {
     this.renderer.setSize(this.width, this.height);
     this.post.setSize(this.width, this.height);
     this.rig.setSize(this.width, this.height);
+    this.grass.setWidth(this.width);
     this.setScale();
   }
 
@@ -135,21 +143,29 @@ export class Game {
     this.hud.setClock(cfg.nightLength);
   }
 
+  // From the title: the crowd backs away from the light for a few seconds while the camera
+  // sweeps up and one line says what to do; then the hunt begins.
   begin() {
     this.resetRun(false);
+    this.hollow.mode = 'flee';
+    this.fleeLeft = this.cfg.hollowFleeTime;
+    this.hud.showIntro();
     this.enterPlay();
   }
 
+  // From an end screen: straight back in.
   again() {
     this.resetRun(true);
+    this.hollow.mode = 'hunt';
+    this.fleeLeft = 0;
     this.enterPlay();
   }
 
   enterPlay() {
     this.state = 'playing';
-    this.hollow.mode = 'hunt';
     this.rig.setMode('play');
     this.hud.show('playing');
+    this.input.focus();
     this.acc = 0;
   }
 
@@ -163,6 +179,7 @@ export class Game {
     if (this.state !== 'paused') return;
     this.state = 'playing';
     this.hud.show('playing');
+    this.input.focus();
     this.acc = 0;
   }
 
@@ -222,6 +239,10 @@ export class Game {
     const lantern = this.player.lantern;
     if (st === 'playing') {
       this.elapsed += dt;
+      if (this.hollow.mode === 'flee') {
+        this.fleeLeft -= dt;
+        if (this.fleeLeft <= 0) this.hollow.mode = 'hunt';
+      }
       this.rig.getBasis(this.input.forward, this.input.right);
       this.input.getMove(this.move, this.camera, this.player.pos, this.width, this.height);
       this.player.step(dt, this.move.x, this.move.z);
@@ -245,8 +266,11 @@ export class Game {
     const lantern = this.player.lantern;
     this.rig.update(dt, this.clock, this.player.pos, this.move.x, this.move.z);
     lantern.update(dt, this.clock);
-    this.world.update(this.clock, this.camera.position, this.player.pos);
-    this.props.update(dt);
+    syncLantern(this.lightU, lantern);
+    this.hollow.update(this.clock);
+    this.world.update(dt, this.clock, this.camera.position, this.player.pos);
+    this.grass.update(this.clock, this.player.pos);
+    this.props.update(dt, this.player.pos);
     this.post.update(dt, this.clock);
     this.renderer.info.reset();
     this.post.render(dt);
@@ -256,8 +280,10 @@ export class Game {
   // Pushes the tunables that are not read every frame into the live objects.
   applyTunables() {
     this.world.applyTunables(this.scene);
+    applyLightTunables(this.lightU, this.cfg, this.world.lightDir);
     this.props.applyTunables();
-    this.player.lantern.applyTunables();
+    this.grass.applyTunables();
+    this.player.applyTunables();
     this.hollow.applyTunables();
     this.particles.applyTunables();
     this.rig.setSize(this.width, this.height);

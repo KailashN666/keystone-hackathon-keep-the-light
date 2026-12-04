@@ -1,8 +1,15 @@
 import { Plane, Raycaster, Vector2, Vector3 } from 'three';
 
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
 // Keyboard (WASD, arrows) and one held pointer (mouse or finger, pointer events only).
+// Key listeners sit on the window, never on the canvas, so they work before anything is clicked;
+// the canvas still takes focus on every pointer down so an embedding page or frame does not keep
+// the keys. Arrows and Space never scroll the page. A key already held when focus arrives is
+// picked up from its first repeat event; every key is released when the window loses focus.
 export class Input {
   constructor(canvas) {
+    this.canvas = canvas;
     this.keys = Object.create(null);
     this.pointerDown = false;
     this.pointerId = -1;
@@ -18,6 +25,8 @@ export class Input {
     this.right = new Vector3(-1, 0, 0);
 
     canvas.style.touchAction = 'none';
+    canvas.tabIndex = 0; // without a tabindex a canvas cannot take focus at all
+    canvas.style.outline = 'none';
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       this.pointerDown = true;
@@ -30,6 +39,7 @@ export class Input {
         // capture is a nicety; walking works without it
       }
       e.preventDefault();
+      this.focus();
       if (this.onPrimary) this.onPrimary();
     });
     canvas.addEventListener('pointermove', (e) => {
@@ -49,18 +59,39 @@ export class Input {
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-      if (e.repeat) return;
-      this.keys[e.code] = true;
+      const was = this.keys[e.code];
+      this.keys[e.code] = true; // also on repeats: a key held before focus arrived is read here
+      if (e.repeat || was) return;
       if (this.onKey) this.onKey(e.code);
     });
     window.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
     });
-    window.addEventListener('blur', () => {
-      for (const k in this.keys) this.keys[k] = false;
-      this.pointerDown = false;
-      this.pointerId = -1;
+    window.addEventListener('blur', () => this.releaseAll());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseAll();
     });
+  }
+
+  // Nothing sticks when the window loses focus.
+  releaseAll() {
+    for (const k in this.keys) this.keys[k] = false;
+    this.pointerDown = false;
+    this.pointerId = -1;
+  }
+
+  focus() {
+    try {
+      this.canvas.focus({ preventScroll: true });
+    } catch (err) {
+      // focus is a nicety; the window listeners work without it
+    }
+  }
+
+  // True while any walk key is down.
+  get walking() {
+    for (const k of MOVE_KEYS) if (this.keys[k]) return true;
+    return this.pointerDown;
   }
 
   // Writes the wanted walk direction (length 0 to 1) into out.x, out.z. Keys win over the pointer.

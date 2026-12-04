@@ -7,7 +7,7 @@ const FREE = 0, ALIVE = 1, DYING = 2;
 
 // The Hollow: a pool of typed arrays driving two instanced meshes (bodies and eyes).
 export class Hollow {
-  constructor(scene, cfg) {
+  constructor(scene, cfg, lightU) {
     this.cfg = cfg;
     const n = (this.capacity = cfg.spawnMax);
     this.x = new Float32Array(n);
@@ -26,13 +26,15 @@ export class Hollow {
     for (let i = 0; i < n; i++) this.free[i] = n - 1 - i;
     this.freeTop = n;
     this.alive = 0; // alive, not yet dissolving
-    this.mode = 'ambient'; // 'hunt' chases the player, 'ambient' drifts at the edge of the light, 'still' only sways
+    // 'hunt' chases the player, 'ambient' drifts at the edge of the light, 'flee' backs away
+    // from it (the first seconds of a run), 'still' only sways
+    this.mode = 'ambient';
     this.grid = new Grid(n, cfg.hollowSeparation);
     this.onHit = null; // (i) a Hollow touched the player
     this.onDeath = null; // (x, z, scale)
     this.onShed = null; // (x, y, z) an ember shed by a burning Hollow
 
-    const meshes = createHollowMeshes(cfg, n);
+    const meshes = createHollowMeshes(cfg, lightU, n);
     this.bodies = meshes.bodies;
     this.eyes = meshes.eyes;
     scene.add(this.bodies, this.eyes);
@@ -100,6 +102,7 @@ export class Hollow {
     const px = player.pos.x, pz = player.pos.z;
     const lx = lantern.worldPos.x, lz = lantern.worldPos.z;
     const hunt = this.mode === 'hunt';
+    const flee = this.mode === 'flee';
     const still = this.mode === 'still';
     const sepR = cfg.hollowSeparation, sepR2 = sepR * sepR, sepK = cfg.hollowSeparationForce;
     const drift = cfg.hollowDrift, speed = cfg.hollowSpeed, wrate = cfg.hollowWanderRate;
@@ -149,6 +152,10 @@ export class Hollow {
           ax = nx + drift * wx + sepK * sx;
           az = nz + drift * wz + sepK * sz;
           sp = speed;
+        } else if (flee) {
+          ax = -nx + 0.4 * wx + sepK * sx;
+          az = -nz + 0.4 * wz + sepK * sz;
+          sp = speed * 0.55;
         } else {
           const pull = Math.max(-1, Math.min(1, (d - titleR) * 0.6));
           ax = nx * pull + 0.5 * wx + sepK * sx;
@@ -177,7 +184,7 @@ export class Hollow {
       const ldx = x[i] - lx, ldz = z[i] - lz;
       const ld = Math.sqrt(ldx * ldx + ldz * ldz);
       const dps = lantern.damageAt(ld);
-      if (dps > 0 && hunt) {
+      if (dps > 0 && (hunt || flee)) {
         hp[i] -= dps * dt;
         const inLight = 1 - ld / radius;
         if (this.onShed && Math.random() < inLight * shedRate * dt) {
@@ -194,11 +201,15 @@ export class Hollow {
     }
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
-    const u = this.bodies.material.uniforms;
-    u.uLantern.value.copy(lantern.worldPos);
-    u.uTime.value = time;
-    u.uRadius.value = radius;
-    u.uLanternPower.value = lantern.flicker;
+  }
+
+  // Every rendered frame: the sway clock and the slight flicker of every eye.
+  update(time) {
+    const cfg = this.cfg;
+    this.bodies.material.uniforms.uTime.value = time;
+    this.bodies.material.uniforms.uRadius.value = cfg.lanternRadius;
+    const f = 1 + 0.08 * Math.sin(time * 11.3) * Math.sin(time * 3.7 + 1.1) + 0.04 * Math.sin(time * 23.1);
+    this.eyes.material.color.set(cfg.hollowEyeColor).multiplyScalar(cfg.hollowEyeIntensity * f);
   }
 
   // Position, facing, bob and lean, and the dissolve shrink, into both instanced meshes.
@@ -212,7 +223,7 @@ export class Hollow {
       s = s0 * k * k;
       y -= (1 - k) * 0.4;
     }
-    const lean = 0.2 + Math.sin(ph + 1.3) * 0.07;
+    const lean = 0.12 + Math.sin(ph + 1.3) * 0.05;
     this._e.set(lean, this.yaw[i], 0, 'YXZ');
     this._q.setFromEuler(this._e);
     this._p.set(this.x[i], y, this.z[i]);
@@ -227,8 +238,8 @@ export class Hollow {
     const u = this.bodies.material.uniforms;
     u.uBodyColor.value.set(cfg.hollowBodyColor);
     u.uRimColor.value.set(cfg.hollowRimColor);
-    u.uWarmColor.value.set(cfg.lanternColor);
-    this.eyes.material.color.set(cfg.hollowEyeColor).multiplyScalar(cfg.hollowEyeIntensity);
+    u.uRimStrength.value = cfg.hollowRimStrength;
+    u.uWarmStrength.value = cfg.hollowWarmStrength;
     this.grid.cellSize = cfg.hollowSeparation;
   }
 }

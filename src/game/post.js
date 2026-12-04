@@ -5,8 +5,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-// Runs after OutputPass, so it works in display space: vignette, film grain,
-// chromatic aberration at the edges and the red pulse when the player is hit.
+// Runs after OutputPass, so it works in display space: vignette, fine film grain, a little
+// chromatic aberration confined to the outer third of the frame and the red pulse on a hit.
 const FINISH_SHADER = {
   name: 'FinishShader',
   uniforms: {
@@ -14,7 +14,7 @@ const FINISH_SHADER = {
     uTime: { value: 0 },
     uVignette: { value: 0.6 },
     uGrain: { value: 0.05 },
-    uAberration: { value: 0.012 },
+    uAberration: { value: 0.003 },
     uDamage: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -39,7 +39,8 @@ float hash(vec2 p) {
 void main() {
   vec2 c = vUv - 0.5;
   float r2 = dot(c, c);
-  vec2 off = c * (r2 * uAberration * 4.0);
+  float edge = smoothstep(0.66, 1.25, length(c) * 2.0); // zero over the inner two thirds
+  vec2 off = c * (edge * uAberration * 4.0);
   float cr = texture2D(tDiffuse, vUv + off).r;
   float cg = texture2D(tDiffuse, vUv).g;
   float cb = texture2D(tDiffuse, vUv - off).b;

@@ -1,11 +1,13 @@
 import {
   AdditiveBlending, BackSide, BufferGeometry, CircleGeometry, Color, DirectionalLight, Float32BufferAttribute,
   Fog, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry, Points,
-  ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, Vector3,
+  ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, UniformsLib, UniformsUtils, Vector3,
 } from 'three';
-import { groundTexture, mistTexture, moonTexture, radialSprite, seededRandom, smoothstep } from './util.js';
+import { TileNoise, groundTexture, mistTexture, moonTexture, radialSprite, seededRandom, smoothstep } from './util.js';
+import { LANTERN_PARS, MOON_PARS } from './shade.js';
 
-// Sky dome: indigo zenith falling to the fog colour at the horizon, with a haze around the moon.
+// Sky dome: indigo zenith falling to the fog colour at the horizon, a lighter band just above
+// the horizon, a faint mottled Milky Way, a haze around the moon and the odd flash of dry lightning.
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
 void main() {
@@ -18,14 +20,48 @@ uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uMoonDir;
 uniform vec3 uMoonGlow;
+uniform vec3 uBand;
+uniform float uBandStrength;
+uniform vec3 uMilkyDir;
+uniform float uMilky;
+uniform float uLightning;
+uniform vec3 uLightningDir;
 varying vec3 vDir;
+float hash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
 void main() {
   vec3 d = normalize(vDir);
   float h = clamp(d.y, 0.0, 1.0);
   vec3 col = mix(uHorizon, uZenith, pow(h, 0.6));
-  float m = max(dot(d, uMoonDir), 0.0);
-  float glow = pow(m, 90.0) * 1.2 + pow(m, 10.0) * 0.3;
+  float band = smoothstep(-0.005, 0.015, d.y) * exp(-d.y * 9.0);
+  col += uBand * (band * uBandStrength);
+  float m = dot(d, uMilkyDir);
+  float core = exp(-m * m * 70.0);
+  float wide = exp(-m * m * 14.0);
+  float n1 = noise(d * 6.0 + 3.1);
+  float n2 = noise(d * 18.0 + 7.3);
+  float rift = 1.0 - 0.6 * smoothstep(0.45, 0.75, noise(d * 9.0 + 1.7)) * core;
+  float milky = (core * 0.7 + wide * 0.3) * (0.55 + 0.45 * n1) * (0.7 + 0.3 * n2) * rift;
+  col += vec3(0.067, 0.075, 0.1) * (milky * uMilky * smoothstep(0.0, 0.12, d.y));
+  float mm = max(dot(d, uMoonDir), 0.0);
+  float glow = pow(mm, 90.0) * 1.2 + pow(mm, 10.0) * 0.3;
   col += uMoonGlow * glow * smoothstep(-0.03, 0.06, d.y);
+  vec3 hz = vec3(d.x, 0.0, d.z);
+  hz /= max(length(hz), 0.001);
+  float side = pow(max(dot(hz, uLightningDir), 0.0), 3.0);
+  col += vec3(0.5, 0.56, 0.75) * (uLightning * side * exp(-h * 7.0) * smoothstep(-0.02, 0.01, d.y));
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -38,7 +74,7 @@ varying vec3 vColor;
 varying float vAlpha;
 void main() {
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  float tw = 0.78 + 0.22 * sin(uTime * (0.7 + aData.z * 0.4) + aData.z * 10.0);
+  float tw = 0.8 + 0.2 * sin(uTime * (0.7 + aData.z * 0.4) + aData.z * 10.0);
   vColor = aColor;
   vAlpha = aData.y * tw;
   gl_PointSize = aData.x * uPixelRatio;
@@ -55,19 +91,59 @@ void main() {
   gl_FragColor = vec4(vColor * vAlpha, a);
 }`;
 
+// The ground: a tiling grass and earth texture, a large variation that hides the tile and makes
+// bare patches, lit by the moon and the lantern in the shader, fogged.
+const GROUND_VERT = /* glsl */ `
+#include <fog_pars_vertex>
+varying vec3 vWorldPos;
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vWorldPos = worldPos.xyz;
+  vec4 mvPosition = viewMatrix * worldPos;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+const GROUND_FRAG = /* glsl */ `
+#include <fog_pars_fragment>
+uniform sampler2D uTile;
+uniform sampler2D uMacro;
+uniform float uTileSize;
+uniform float uMacroSize;
+${MOON_PARS}
+${LANTERN_PARS}
+varying vec3 vWorldPos;
+void main() {
+  vec2 w = vWorldPos.xz;
+  vec3 tile = texture2D(uTile, w / uTileSize).rgb;
+  float macro = texture2D(uMacro, w / uMacroSize).r;
+  float macro2 = texture2D(uMacro, w / (uMacroSize * 0.37) + 0.5).r;
+  vec3 albedo = tile * mix(0.55, 1.25, macro) * mix(0.8, 1.15, macro2);
+  albedo = mix(albedo, albedo * vec3(1.05, 0.85, 0.7), 1.0 - smoothstep(0.3, 0.6, macro));
+  vec3 n = vec3(0.0, 1.0, 0.0);
+  vec3 col = albedo * (moonLight(n) + lanternLight(vWorldPos, n));
+  gl_FragColor = vec4(col, 1.0);
+  #include <fog_fragment>
+}`;
+
 const MIST_SIZE = 180;
-const MIST_REPEAT = 6;
+const MIST_REPEAT = 8;
 
 export class World {
-  constructor(scene, cfg) {
+  constructor(scene, cfg, lightU) {
     this.cfg = cfg;
     const rng = seededRandom(20261204);
 
     this.moonDir = new Vector3();
     this.setDirection(this.moonDir, cfg.moonAzimuth, cfg.moonElevation);
+    this.lightDir = new Vector3();
+    this.setDirection(this.lightDir, cfg.moonAzimuth, cfg.moonLightElevation);
+    this.milkyDir = new Vector3(0.75, 0.45, -0.5).normalize();
 
+    this.horizonBase = new Color(cfg.skyHorizon);
+    this.flashColor = new Color('#56607e');
     scene.fog = new Fog(new Color(cfg.skyHorizon), cfg.fogNear, cfg.fogFar);
     scene.background = scene.fog.color;
+    this.fog = scene.fog;
 
     // Everything celestial sits in one group that follows the camera across the ground.
     this.sky = new Group();
@@ -76,9 +152,15 @@ export class World {
     this.skyMat = new ShaderMaterial({
       uniforms: {
         uZenith: { value: new Color(cfg.skyZenith) },
-        uHorizon: { value: new Color(cfg.skyHorizon) },
+        uHorizon: { value: scene.fog.color },
         uMoonDir: { value: this.moonDir },
         uMoonGlow: { value: new Color(cfg.moonGlowColor) },
+        uBand: { value: new Color(cfg.horizonBand) },
+        uBandStrength: { value: cfg.horizonBandStrength },
+        uMilkyDir: { value: this.milkyDir },
+        uMilky: { value: cfg.milkyWay },
+        uLightning: { value: 0 },
+        uLightningDir: { value: new Vector3(0, 0, 1) },
       },
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
@@ -116,15 +198,31 @@ export class World {
 
     this.sky.add(this.buildStars(cfg.starCount, rng));
 
-    // Ground: one big plane that follows the player in whole texture tiles.
-    const groundTex = groundTexture(512, rng);
-    groundTex.repeat.set(cfg.groundSize / cfg.groundTile, cfg.groundSize / cfg.groundTile);
-    this.ground = new Mesh(new PlaneGeometry(cfg.groundSize, cfg.groundSize), new MeshLambertMaterial({ map: groundTex }));
+    // Ground: one big plane centred on the player; the shader reads world positions, so it
+    // can sit anywhere without the texture swimming.
+    this.macro = new TileNoise(256, cfg.groundMacro, rng, [[3, 0.5], [6, 0.3], [12, 0.2]]);
+    this.groundMat = new ShaderMaterial({
+      uniforms: UniformsUtils.merge([UniformsLib.fog, {
+        uTile: { value: null },
+        uMacro: { value: null },
+        uTileSize: { value: cfg.groundTile },
+        uMacroSize: { value: cfg.groundMacro },
+      }, lightU]),
+      vertexShader: GROUND_VERT,
+      fragmentShader: GROUND_FRAG,
+      fog: true,
+    });
+    // merge clones the light uniforms; point them back at the shared objects
+    for (const k of Object.keys(lightU)) this.groundMat.uniforms[k] = lightU[k];
+    this.groundMat.uniforms.uTile.value = groundTexture(512, rng);
+    this.groundMat.uniforms.uMacro.value = this.macro.texture();
+    this.ground = new Mesh(new PlaneGeometry(cfg.groundSize, cfg.groundSize), this.groundMat);
     this.ground.rotation.x = -Math.PI / 2;
+    this.ground.frustumCulled = false;
     scene.add(this.ground);
 
     // Two layers of low mist, lit like the ground so the lantern warms them.
-    const mistTex = mistTexture(256, rng);
+    const mistTex = mistTexture(512, rng);
     mistTex.repeat.set(MIST_REPEAT, MIST_REPEAT);
     this.mist = [];
     for (let k = 0; k < 2; k++) {
@@ -138,7 +236,7 @@ export class World {
       });
       const plane = new Mesh(new PlaneGeometry(MIST_SIZE, MIST_SIZE), mat);
       plane.rotation.x = -Math.PI / 2;
-      plane.position.y = 0.35 + k * 0.55;
+      plane.position.y = 0.3 + k * 0.5;
       plane.renderOrder = 5;
       plane.frustumCulled = false;
       scene.add(plane);
@@ -146,10 +244,15 @@ export class World {
     }
 
     this.moonLight = new DirectionalLight(new Color(cfg.moonLightColor), cfg.moonLightIntensity);
-    this.setDirection(this.moonLight.position, cfg.moonAzimuth, cfg.moonLightElevation).multiplyScalar(100);
+    this.moonLight.position.copy(this.lightDir).multiplyScalar(100);
     scene.add(this.moonLight);
     this.hemi = new HemisphereLight(new Color(cfg.ambientColor), new Color(0x000000), cfg.ambientIntensity);
     scene.add(this.hemi);
+
+    // dry lightning
+    this.flash = 0;
+    this.nextStrike = this.strikeGap();
+    this.restrike = 0;
   }
 
   // A unit vector from azimuth (degrees from +Z toward +X) and elevation (degrees up).
@@ -159,19 +262,33 @@ export class World {
     return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
   }
 
+  // Stars over the whole dome, nearly half of them crowded along the Milky Way.
   buildStars(count, rng) {
     const pos = new Float32Array(count * 3);
     const data = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
+    const n = this.milkyDir;
+    const a = new Vector3(0, 1, 0).cross(n).normalize();
+    const b = new Vector3().crossVectors(n, a).normalize();
+    const d = new Vector3();
     for (let i = 0; i < count; i++) {
-      const y = 0.02 + 0.98 * rng();
-      const r = Math.sqrt(1 - y * y);
-      const th = rng() * Math.PI * 2;
-      pos[i * 3] = r * Math.cos(th) * 700;
-      pos[i * 3 + 1] = y * 700;
-      pos[i * 3 + 2] = r * Math.sin(th) * 700;
-      data[i * 3] = 0.9 + Math.pow(rng(), 6) * 2.4; // size in pixels
-      data[i * 3 + 1] = (0.3 + Math.pow(rng(), 3) * 1.4) * smoothstep(0.0, 0.2, y); // brightness, fading at the horizon
+      if (i < count * 0.45) {
+        const th = rng() * Math.PI * 2;
+        const off = (rng() + rng() + rng() - 1.5) * 0.11;
+        d.copy(a).multiplyScalar(Math.cos(th)).addScaledVector(b, Math.sin(th)).addScaledVector(n, off).normalize();
+        if (d.y < 0.02) d.y = 0.02 + rng() * 0.05;
+      } else {
+        const y = 0.02 + 0.98 * rng();
+        const r = Math.sqrt(1 - y * y);
+        const th = rng() * Math.PI * 2;
+        d.set(r * Math.cos(th), y, r * Math.sin(th));
+      }
+      pos[i * 3] = d.x * 700;
+      pos[i * 3 + 1] = d.y * 700;
+      pos[i * 3 + 2] = d.z * 700;
+      const bright = Math.pow(rng(), 6);
+      data[i * 3] = 1.3 + bright * 3.2; // size in pixels
+      data[i * 3 + 1] = (0.45 + Math.pow(rng(), 3) * 1.6) * smoothstep(0.0, 0.06, d.y); // brightness
       data[i * 3 + 2] = rng() * 6.283; // twinkle phase
       const t = rng();
       if (t < 0.25) {
@@ -204,12 +321,17 @@ export class World {
     this.starMat.uniforms.uPixelRatio.value = pr;
   }
 
-  update(time, cameraPos, playerPos) {
+  strikeGap() {
+    const cfg = this.cfg;
+    return cfg.lightningMinGap + Math.random() * Math.max(0, cfg.lightningMaxGap - cfg.lightningMinGap);
+  }
+
+  update(dt, time, cameraPos, playerPos) {
     const cfg = this.cfg;
     this.sky.position.set(cameraPos.x, 0, cameraPos.z);
     this.starMat.uniforms.uTime.value = time;
-    this.ground.position.x = Math.round(playerPos.x / cfg.groundTile) * cfg.groundTile;
-    this.ground.position.z = Math.round(playerPos.z / cfg.groundTile) * cfg.groundTile;
+    this.ground.position.x = playerPos.x;
+    this.ground.position.z = playerPos.z;
     for (let k = 0; k < 2; k++) {
       const plane = this.mist[k];
       plane.position.x = playerPos.x;
@@ -220,16 +342,54 @@ export class World {
       tex.offset.x = (playerPos.x / MIST_SIZE) * MIST_REPEAT + drift * MIST_REPEAT;
       tex.offset.y = (-playerPos.z / MIST_SIZE) * MIST_REPEAT + drift * 0.6 * MIST_REPEAT;
     }
+
+    // Dry lightning: a flash on the horizon every so often, sometimes a double.
+    if (cfg.lightning > 0) {
+      this.nextStrike -= dt;
+      if (this.nextStrike <= 0) {
+        this.strike();
+        this.nextStrike = this.strikeGap();
+        this.restrike = Math.random() < 0.6 ? 0.07 + Math.random() * 0.08 : 0;
+      }
+      if (this.restrike > 0) {
+        this.restrike -= dt;
+        if (this.restrike <= 0) this.flash = Math.max(this.flash, 0.7);
+      }
+    }
+    if (this.flash > 0.002) {
+      this.flash *= Math.exp(-dt * 22);
+      this.skyMat.uniforms.uLightning.value = this.flash;
+      this.fog.color.copy(this.horizonBase).lerp(this.flashColor, this.flash * 0.35);
+    } else if (this.flash > 0) {
+      this.flash = 0;
+      this.skyMat.uniforms.uLightning.value = 0;
+      this.fog.color.copy(this.horizonBase);
+    }
+  }
+
+  strike() {
+    this.flash = 1;
+    const a = Math.random() * Math.PI * 2;
+    this.skyMat.uniforms.uLightningDir.value.set(Math.sin(a), 0, Math.cos(a));
   }
 
   applyTunables(scene) {
     const cfg = this.cfg;
     scene.fog.near = cfg.fogNear;
     scene.fog.far = cfg.fogFar;
-    scene.fog.color.set(cfg.skyHorizon);
-    this.skyMat.uniforms.uHorizon.value.set(cfg.skyHorizon);
-    this.skyMat.uniforms.uZenith.value.set(cfg.skyZenith);
-    this.skyMat.uniforms.uMoonGlow.value.set(cfg.moonGlowColor);
+    this.horizonBase.set(cfg.skyHorizon);
+    scene.fog.color.copy(this.horizonBase);
+    this.setDirection(this.moonDir, cfg.moonAzimuth, cfg.moonElevation);
+    this.setDirection(this.lightDir, cfg.moonAzimuth, cfg.moonLightElevation);
+    this.moonLight.position.copy(this.lightDir).multiplyScalar(100);
+    const u = this.skyMat.uniforms;
+    u.uZenith.value.set(cfg.skyZenith);
+    u.uMoonGlow.value.set(cfg.moonGlowColor);
+    u.uBand.value.set(cfg.horizonBand);
+    u.uBandStrength.value = cfg.horizonBandStrength;
+    u.uMilky.value = cfg.milkyWay;
+    this.groundMat.uniforms.uTileSize.value = cfg.groundTile;
+    this.groundMat.uniforms.uMacroSize.value = cfg.groundMacro;
     this.moonMat.color.set(cfg.moonColor).multiplyScalar(cfg.moonIntensity);
     this.moonLight.color.set(cfg.moonLightColor);
     this.moonLight.intensity = cfg.moonLightIntensity;

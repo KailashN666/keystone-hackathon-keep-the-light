@@ -139,8 +139,8 @@ export class Particles {
     this.cfg = cfg;
     this.emberMat = createEmberMaterial(cfg.emberColor, cfg.emberHotColor, cfg.emberIntensity);
     this.embers = new ParticleSystem(scene, 1400, this.emberMat, 0.25, 0.6);
-    this.dustMat = createEmberMaterial('#8a6a4a', '#d9b48a', 0.9);
-    this.dust = new ParticleSystem(scene, 240, this.dustMat, 0.02, 1.5);
+    this.dustMat = createEmberMaterial('#9a7a58', '#e8c8a0', 1.4);
+    this.dust = new ParticleSystem(scene, 360, this.dustMat, 0.02, 1.5);
     this.ambientAcc = 0;
     this.dustAcc = 0;
   }
@@ -185,7 +185,7 @@ export class Particles {
     this.ambientAcc += cfg.ambientEmberRate * dt;
     while (this.ambientAcc >= 1) {
       this.ambientAcc -= 1;
-      if (lit && Math.random() < 0.55) this.ambient(lanternPos.x, lanternPos.z, 0.3, 3.2);
+      if (lit && Math.random() < 0.65) this.ambient(lanternPos.x, lanternPos.z, 0.3, 3.6);
       else this.ambient(playerPos.x, playerPos.z, 4, 24);
     }
     if (lit) {
@@ -193,11 +193,12 @@ export class Particles {
       while (this.dustAcc >= 1) {
         this.dustAcc -= 1;
         const a = Math.random() * 6.283;
-        const r = 0.3 + 2.7 * Math.sqrt(Math.random());
+        const r = 0.3 + 3.2 * Math.sqrt(Math.random());
+        const size = cfg.dustSize * (0.6 + Math.random() * 0.8);
         this.dust.emit(
           lanternPos.x + Math.cos(a) * r, 0.2 + Math.random() * 1.8, lanternPos.z + Math.sin(a) * r,
           (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.2,
-          3 + Math.random() * 3, 0.025 + Math.random() * 0.02, Math.random()
+          3 + Math.random() * 3, size, Math.random()
         );
       }
     }
