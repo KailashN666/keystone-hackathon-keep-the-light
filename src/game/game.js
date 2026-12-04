@@ -17,6 +17,8 @@ import { CameraRig } from './camera.js';
 import { Post } from './post.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
+import { Records } from './records.js';
+import { Sound } from './audio.js';
 import { Debug } from './debug.js';
 import { applyLightTunables, createLightUniforms, syncLantern } from './shade.js';
 import { clamp, damp, lerp, radialSprite, smoothstep } from './util.js';
@@ -30,28 +32,36 @@ const FLASHES = 16; // skelms seen burning away at once
 const FLASH_TIME = 0.4; // seconds the burst of fire of a death lasts
 const BRIGHT_KEY = 'keepthelight.brightness';
 const BRIGHT_MIN = 0.6, BRIGHT_MAX = 1.8;
+const VOLUME_KEY = 'keepthelight.volume';
 const _c = new Color();
 const _v = new Vector3();
 const _mark = { x: 0, y: 0 };
 
-// The brightness setting is the one thing kept between visits. Storage can be missing, empty,
-// full or forbidden (a private window, a sandboxed frame): the game runs the same without it.
-function loadBrightness() {
+// The two settings, brightness and volume, are kept between visits. Storage can be missing,
+// empty, full or forbidden (a private window, a sandboxed frame): the game runs the same
+// without it.
+function loadSetting(key, lo, hi, fallback) {
   try {
-    const v = parseFloat(window.localStorage.getItem(BRIGHT_KEY));
-    if (Number.isFinite(v)) return clamp(v, BRIGHT_MIN, BRIGHT_MAX);
+    const v = parseFloat(window.localStorage.getItem(key));
+    if (Number.isFinite(v)) return clamp(v, lo, hi);
   } catch (err) {
     // no storage here: the default will do
   }
-  return 1;
+  return fallback;
 }
 
-function saveBrightness(v) {
+function saveSetting(key, v) {
   try {
-    window.localStorage.setItem(BRIGHT_KEY, String(v));
+    window.localStorage.setItem(key, String(v));
   } catch (err) {
     // the choice lasts for this visit only
   }
+}
+
+// Minutes and seconds, for the best night on the title.
+function clockText(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 // A soft disc lying on the ground: the ring of frost, the scorch of thunder.
@@ -113,9 +123,21 @@ export class Game {
     this.post = new Post(this.renderer, this.scene, this.camera, cfg, this.width, this.height);
     this.input = new Input(this.renderer.domElement);
     this.hud = new Hud(container, title, cfg);
-    this.brightness = loadBrightness();
+    this.brightness = loadSetting(BRIGHT_KEY, BRIGHT_MIN, BRIGHT_MAX, 1);
     this.post.brightness = this.brightness;
     this.hud.setBrightness(this.brightness);
+    this.records = new Records();
+    this.showRecord();
+    // Sound listens on the bus and is told a little of the run each frame (hear); nothing in
+    // the game waits on it. It starts itself on the first click, tap or key.
+    this.sound = new Sound(this.events, cfg);
+    this.volume = loadSetting(VOLUME_KEY, 0, 1, clamp(cfg.soundVolume, 0, 1));
+    this.sound.setVolume(this.volume);
+    this.hud.setVolume(this.volume);
+    this.heard = {
+      state: 'title', choosing: false, near: 0, health: cfg.playerHealth, healthMax: cfg.playerHealth, oil: cfg.oilTank,
+      oilOn: cfg.oil > 0, phase: -1, night: 0, dawn: 0, pump: Infinity, beacon: Infinity, wisp: -1, wild: 0,
+    };
 
     this.state = 'title';
     this.time = 0; // simulation time
@@ -189,6 +211,8 @@ export class Game {
     this.evBurn = { kind: 0 };
     this.evKill = { kind: 0, x: 0, z: 0 };
     this.evHit = { kind: 0, damage: 0 };
+    this.evLunge = { dist: 0 };
+    this.evStep = { dist: 0 };
     // colours of the things the game draws as glints
     this.flameRGB = [0, 0, 0];
     this.decoyRGB = [0, 0, 0];
@@ -215,12 +239,34 @@ export class Game {
       this.evBurn.kind = kind;
       this.events.emit('burn', this.evBurn);
     };
+    // A Runner's lunge and a Brute's footfall are for the ear; a footfall close by is also felt.
+    this.hollow.onLunge = (dist) => {
+      this.evLunge.dist = dist;
+      this.events.emit('lunge', this.evLunge);
+    };
+    this.hollow.onStep = (dist) => {
+      this.evStep.dist = dist;
+      this.events.emit('step', this.evStep);
+      const reach = this.cfg.bruteRumbleRange;
+      if (dist < reach) this.rig.rumble(this.cfg.bruteRumble * (1 - dist / reach));
+    };
     this.items.onTake = (type, x, z) => this.take(type, x, z);
     this.items.onFirstCan = () => this.say(this.cfg.textOilCan);
+    this.items.onFirstPower = () => this.say(this.cfg.textPower);
+    // nothing is put down against a prop or a lamp post
+    this.items.blocked = (x, z) => {
+      const gap = this.cfg.itemPropGap;
+      return this.props.near(x, z, gap) || (this.cfg.beacons > 0 && this.beacons.postNear(x, z, gap));
+    };
     this.hud.onBrightness = (v) => {
       this.brightness = clamp(v, BRIGHT_MIN, BRIGHT_MAX);
       this.post.brightness = this.brightness;
-      saveBrightness(this.brightness);
+      saveSetting(BRIGHT_KEY, this.brightness);
+    };
+    this.hud.onVolume = (v) => {
+      this.volume = clamp(v, 0, 1);
+      this.sound.setVolume(this.volume);
+      saveSetting(VOLUME_KEY, this.volume);
     };
     this.hud.onBegin = () => this.begin();
     this.hud.onResume = () => this.resume();
@@ -265,6 +311,12 @@ export class Game {
 
   key(code) {
     const s = this.state;
+    if (code === 'KeyM') {
+      // M mutes and unmutes, whatever else is going on
+      this.sound.setMuted(!this.sound.muted);
+      this.hud.setMuted(this.sound.muted);
+      return;
+    }
     if (this.choosing && s === 'playing') {
       // the cards take 1, 2, 3; nothing else happens until one is picked
       if (code === 'Digit1' || code === 'Numpad1') this.pick(0);
@@ -292,7 +344,28 @@ export class Game {
     this.post.setSize(this.width, this.height);
     this.rig.setSize(this.width, this.height);
     this.grass.setWidth(this.width);
+    this.items.setView(this.height);
     this.setScale();
+  }
+
+  // The best night played in this browser, as the one small line on the title:
+  // "best night 3:42 · 212 burned", and the dawns reached once there is one.
+  showRecord() {
+    const r = this.records;
+    if (this.cfg.records <= 0 || r.nights <= 0) {
+      this.hud.setRecord('');
+      return;
+    }
+    const dawns = r.dawns > 0 ? ` · ${r.dawns} ${r.dawns === 1 ? 'dawn' : 'dawns'}` : '';
+    this.hud.setRecord(`best night ${clockText(r.time)} · ${r.burned} burned${dawns}`);
+  }
+
+  // The night has ended, one way or the other: its numbers on the end card, each record it beat
+  // marked, and the build that was taken.
+  endCard(which) {
+    const beat = this.cfg.records > 0 ? this.records.note(this.elapsed, this.kills, this.level, which === 'dawn') : null;
+    this.hud.setEnd(which, this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount, beat, this.upgrades.summary());
+    this.showRecord();
   }
 
   // Point sizes are given in metres; this is the pixels per metre at one metre of depth.
@@ -595,6 +668,7 @@ export class Game {
       this.swellLeft = cfg.streakTime;
       this.player.lantern.kick(1);
       ring.fill(-1);
+      this.events.emit('streak', null);
     }
     this.events.emit('kill', this.evKill);
   }
@@ -655,7 +729,7 @@ export class Game {
     this.hollow.mode = 'still';
     this.hollow.decoy = false;
     this.hud.setDeathLine(cause === 'oil' ? cfg.textDeathOil : cfg.textDeathSkelms);
-    this.hud.setEnd('dead', this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount);
+    this.endCard('dead');
     this.hud.show('dead');
     this.rig.setMode('title');
     this.events.emit('death', { cause, time: this.elapsed });
@@ -675,7 +749,7 @@ export class Game {
     this.hollow.clearBurners();
     this.move.x = 0;
     this.move.z = 0;
-    this.hud.setEnd('dawn', this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount);
+    this.endCard('dawn');
     this.rig.setMode('title');
     this.events.emit('dawn', { time: this.elapsed });
     if (cfg.dawnSequence > 0) {
@@ -954,11 +1028,41 @@ export class Game {
       lu.uSunColor.value.setScalar(0);
     }
     this.drawLights(dt);
+    this.hear(dt);
     this.post.update(dt, this.clock);
     this.renderer.info.reset();
     this.post.render(dt);
     this.watchQuality(dt);
     if (this.debug) this.debug.frame(dt, this.renderer, this.hollow, this);
+  }
+
+  // What the sound is told of the run, every rendered frame: the state, how many skelms are
+  // close, health and oil, the hour, the dawn, and how far the nearest windpump, lit beacon and
+  // Will-o'-the-wisp are. One object, refilled.
+  hear(dt) {
+    const cfg = this.cfg, h = this.heard, player = this.player;
+    const px = player.pos.x, pz = player.pos.z;
+    const live = this.state === 'playing' || this.state === 'paused';
+    h.state = this.state;
+    h.choosing = this.choosing;
+    h.near = this.hollow.nearCount;
+    h.health = player.health;
+    h.healthMax = cfg.playerHealth;
+    h.oil = this.oil;
+    h.oilOn = cfg.oil > 0;
+    h.phase = this.phase;
+    h.night = clamp(this.elapsed / Math.max(1, cfg.nightLength), 0, 1);
+    h.dawn = this.dawnT;
+    h.pump = this.props.pumpDistance(px, pz);
+    h.beacon = cfg.beacons > 0 ? this.beacons.litDistance(px, pz) : Infinity;
+    if (live && this.decoyLeft > 0) {
+      const dx = this.decoyX - px, dz = this.decoyZ - pz;
+      h.wisp = Math.sqrt(dx * dx + dz * dz);
+    } else {
+      h.wisp = -1;
+    }
+    h.wild = live && this.wildLeft > 0 ? clamp(this.wildLeft / Math.max(0.1, cfg.wildfireTime), 0, 1) : 0;
+    this.sound.update(dt, h);
   }
 
   // Where on the screen's edge the marker for something lying at x, z sits, written into
@@ -991,15 +1095,17 @@ export class Game {
   }
 
   // The dots at the screen edge, every rendered frame: one for the nearest can of oil while the
-  // oil is under the mark (it pulses when the gauge does), one for every pickup while it lies
-  // there. Each fades with distance and is gone when the thing itself is on screen.
+  // oil is under the mark (it pulses when the gauge does) and, whatever the oil, until the
+  // first can of the run has been collected; one for every pickup while it lies there. Each is
+  // in the thing's own colour, fades with distance and is gone when the thing itself is on screen.
   drawMarkers() {
     const cfg = this.cfg, hud = this.hud, items = this.items;
     let used = 0;
     if (cfg.markers > 0 && (this.state === 'playing' || this.state === 'paused')) {
       const px = this.player.pos.x, pz = this.player.pos.z;
+      const unlearned = !items.oilTaken;
       let can = -1, canD = Infinity;
-      if (cfg.oil > 0 && this.oil < cfg.markerOilBelow) {
+      if (cfg.oil > 0 && (unlearned || this.oil < cfg.markerOilBelow)) {
         for (let i = 0; i < items.capacity; i++) {
           if (items.type[i] !== OIL) continue;
           const dx = items.x[i] - px, dz = items.z[i] - pz;
@@ -1017,7 +1123,7 @@ export class Game {
         const dx = items.x[i] - px, dz = items.z[i] - pz;
         const d = Math.sqrt(dx * dx + dz * dz);
         const a = clamp(1 - (0.7 * (d - 12)) / Math.max(1, cfg.markerFar - 12), 0.3, 1);
-        hud.setMarker(used++, true, _mark.x, _mark.y, a, this.itemCss[t], t === OIL && this.oilLow);
+        hud.setMarker(used++, true, _mark.x, _mark.y, a, this.itemCss[t], t === OIL && (this.oilLow || unlearned));
       }
     }
     for (; used < hud.markerCount; used++) hud.setMarker(used, false);

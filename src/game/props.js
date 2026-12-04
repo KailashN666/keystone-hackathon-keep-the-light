@@ -150,6 +150,9 @@ export class Props {
     this.trees = this.instanced(buildDeadTree(rng), mat, CAP.trees);
     this.walls = this.instanced(new BoxGeometry(1, 1, 1), mat, CAP.walls);
     this.pumps = []; // { x, z, yaw } per used tower slot
+    // where something stands, as circles (x, z, radius): nothing is put down against a prop
+    this.solid = new Float32Array((CAP.pumps + CAP.aloes + CAP.trees + CAP.walls + 1) * 3);
+    this.solidN = 0;
     this.spin = new Float32Array(CAP.pumps);
     this.spinSpeed = new Float32Array(CAP.pumps);
     for (let i = 0; i < CAP.pumps; i++) {
@@ -205,6 +208,37 @@ export class Props {
     if (this.pumps.length >= CAP.pumps) return;
     this.place(this.towers, x, z, yaw, 1);
     this.pumps.push({ x, z, yaw });
+    this.addSolid(x, z, 2.3);
+  }
+
+  addSolid(x, z, r) {
+    const n = this.solidN * 3;
+    if (n >= this.solid.length) return;
+    this.solid[n] = x;
+    this.solid[n + 1] = z;
+    this.solid[n + 2] = r;
+    this.solidN++;
+  }
+
+  // True when a prop stands within pad metres of the point.
+  near(x, z, pad) {
+    const s = this.solid;
+    for (let i = 0, n = this.solidN * 3; i < n; i += 3) {
+      const dx = s[i] - x, dz = s[i + 1] - z, r = s[i + 2] + pad;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+  }
+
+  // Metres from the point to the nearest windpump, Infinity when none stands in the field.
+  pumpDistance(x, z) {
+    let best = Infinity;
+    for (let i = 0; i < this.pumps.length; i++) {
+      const dx = this.pumps[i].x - x, dz = this.pumps[i].z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) best = d2;
+    }
+    return Math.sqrt(best);
   }
 
   // Low stone walls in a rough circle with a gap for a gate, as scaled unit boxes.
@@ -224,6 +258,7 @@ export class Props {
         _s.set(segLen, h, 0.7)
       );
       this.walls.setMatrixAt(this.walls.count++, _m);
+      this.addSolid(x + Math.cos(am) * r, z + Math.sin(am) * r, segLen * 0.5);
     }
   }
 
@@ -239,12 +274,12 @@ export class Props {
     for (let k = 0; k < aloes; k++) {
       const x = (cx + rng()) * C, z = (cz + rng()) * C;
       const yaw = rng() * 6.283, s = lerp(0.7, 1.4, rng());
-      if (!this.blocked(x, z, 14)) this.place(this.aloes, x, z, yaw, s);
+      if (!this.blocked(x, z, 14) && this.place(this.aloes, x, z, yaw, s)) this.addSolid(x, z, 0.8 * s);
     }
     if (rng() < 0.35 * density) {
       const x = (cx + rng()) * C, z = (cz + rng()) * C;
       const yaw = rng() * 6.283, s = lerp(0.8, 1.4, rng());
-      if (!this.blocked(x, z, 16)) this.place(this.trees, x, z, yaw, s);
+      if (!this.blocked(x, z, 16) && this.place(this.trees, x, z, yaw, s)) this.addSolid(x, z, 0.45 * s);
     }
     if (rng() < 0.12 * density) {
       const x = (cx + 0.5) * C, z = (cz + 0.5) * C;
@@ -264,6 +299,8 @@ export class Props {
     this.trees.count = 0;
     this.walls.count = 0;
     this.pumps.length = 0;
+    this.solidN = 0;
+    this.addSolid(HOUSE.x, HOUSE.z, 7); // the farmhouse and its stoep
     for (const p of this.fixedPumps) this.addPump(p.x, p.z, p.yaw);
     for (let dz = -half; dz <= half; dz++) {
       for (let dx = -half; dx <= half; dx++) this.fillCell(pcx + dx, pcz + dz);

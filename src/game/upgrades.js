@@ -21,12 +21,20 @@ export class Upgrades {
   constructor(base) {
     this.base = base; // the config object, never written
     this.rank = Object.create(null);
+    this.order = []; // the ids taken this run, in the order each was first taken
     this.scratch = [];
     this.reset();
   }
 
   reset() {
     for (const u of UPGRADES) this.rank[u.id] = 0;
+    this.order.length = 0;
+  }
+
+  // The build of the run for the end card, in the order each was first taken:
+  // "Brighter 2 · Wisps 1 · Hotter 3". Empty when no card was picked.
+  summary() {
+    return this.order.map((id) => (BY_ID[id].max > 1 ? `${BY_ID[id].name} ${this.rank[id]}` : BY_ID[id].name)).join(' · ');
   }
 
   // Up to n different upgrades from the ranks still open, written into out (ids).
@@ -55,6 +63,7 @@ export class Upgrades {
     const u = BY_ID[id];
     if (!u || this.rank[id] >= u.max) return 0;
     this.rank[id]++;
+    if (this.rank[id] === 1) this.order.push(id);
     this.apply(live);
     if (id === 'vigour') player.heal(this.base.upVigour);
     return this.rank[id];

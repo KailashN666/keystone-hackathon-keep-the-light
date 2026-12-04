@@ -36,6 +36,14 @@ export class Hollow {
     this.lungeT = new Float32Array(n); // and seconds of lunge left
     this.lx = new Float32Array(n);
     this.lz = new Float32Array(n);
+    this.stareCd = new Float32Array(n); // starers: seconds in sight of the player to the next stare
+    this.stareT = new Float32Array(n); // and what is left of a stare and the rush that follows it
+    this.stepT = new Float32Array(n); // Brutes: seconds since the last footfall
+    this.lean = new Float32Array(n); // how far it leans toward the player as it closes
+    this.flick = new Float32Array(n).fill(1); // the brightness of its eyes, flickering to its own rhythm
+    this.starer = new Uint8Array(n); // 1 for a Shambler that stops to stare
+    this.flickAt = 0; // which eighth of the eyes takes a new brightness this frame
+    this.nearCount = 0; // alive within the whisper's radius of the player, as of the last step
     this.kind = new Uint8Array(n);
     this.state = new Uint8Array(n);
     this.free = new Int32Array(n);
@@ -54,6 +62,8 @@ export class Hollow {
     this.onDeath = null; // (x, z, scale, kind, frozen)
     this.onShed = null; // (x, y, z) an ember shed by a burning one
     this.onIgnite = null; // (kind) one caught fire
+    this.onLunge = null; // (dist) a Runner began a lunge, this far from the player
+    this.onStep = null; // (dist) a Brute's footfall within earshot
 
     // Everything besides the lantern that burns them this step: beacons, wisps, patches of fire.
     this.burnX = new Float32Array(BURNERS);
@@ -129,6 +139,15 @@ export class Hollow {
     this.hp[i] = this.kHp[kind];
     // Shamblers come in the config's range of sizes; the other kinds vary a little around their own
     this.scale[i] = kind === SHAMBLER ? lerp(cfg.hollowMinScale, cfg.hollowMaxScale, Math.random()) : 0.95 + Math.random() * 0.15;
+    // Among the Shamblers: now and then a tall one, and some that stop to stare
+    const odd = cfg.lurch > 0 && kind === SHAMBLER;
+    if (odd && Math.random() < cfg.tallShare) this.scale[i] = cfg.tallScale;
+    this.starer[i] = odd && Math.random() < cfg.stareShare ? 1 : 0;
+    this.stareCd[i] = Math.random() * cfg.stareMinGap;
+    this.stareT[i] = 0;
+    this.stepT[i] = Math.random() * cfg.bruteStepEvery;
+    this.lean[i] = 0;
+    this.flick[i] = 1;
     this.phase[i] = Math.random() * 6.283;
     this.wander[i] = Math.random() * 6.283;
     this.yaw[i] = Math.atan2(faceX - x, faceZ - z);
@@ -293,6 +312,17 @@ export class Hollow {
     const lungeEvery = cfg.runnerLungeEvery, lungeRange = cfg.runnerLungeRange;
     const lungeTime = cfg.runnerLungeTime, lungeSpeed = cfg.runnerLungeSpeed;
     const frostBurn = cfg.frostBurn, bc = this.burnCount;
+    // how they move: the lurch, the stare and the rush, the lean, a Brute's footfalls
+    const { stareCd, stareT, stepT, lean, starer, phase } = this;
+    const motion = cfg.lurch > 0;
+    const lurchDepth = cfg.lurchDepth, lurchRate = 6.2832 / Math.max(0.1, cfg.lurchPeriod);
+    const stareRange = cfg.stareRange, stareTime = cfg.stareTime, rushTime = cfg.rushTime, rushSpeed = cfg.rushSpeed;
+    const stareMin = cfg.stareMinGap, stareSpan = Math.max(0, cfg.stareMaxGap - cfg.stareMinGap);
+    const leanClose = motion && hunt ? cfg.leanClose : 0, leanSpan = Math.max(0.5, cfg.leanFrom - 1.5);
+    const leanRate = Math.min(1, dt * 4);
+    const stepEvery = Math.max(0.2, cfg.bruteStepEvery), stepHear = cfg.bruteStepHear;
+    const nearR = cfg.whisperRadius;
+    let near = 0;
 
     grid.clear();
     for (let i = 0; i < n; i++) if (state[i] === ALIVE) grid.insert(i, x[i], z[i]);
@@ -308,6 +338,14 @@ export class Hollow {
       }
       const k = kind[i];
       let ix = x[i], iz = z[i];
+      // How far the player is: the horde is counted for its whisper, and every one of them
+      // leans toward the player as it closes.
+      const pdx = px - ix, pdz = pz - iz;
+      const pd = Math.sqrt(pdx * pdx + pdz * pdz);
+      if (pd < nearR) near++;
+      const lt = Math.min(1, Math.max(0, (pd - 1.5) / leanSpan));
+      lean[i] += (leanClose * (1 - lt * lt * (3 - 2 * lt)) - lean[i]) * leanRate;
+      let gait = 1; // this step's speed as a multiple of the velocity it is steering at
       if (hit[i] > 0) hit[i] -= dt;
       const frozen = frost[i] > 0;
       if (frozen) frost[i] -= dt;
@@ -381,12 +419,39 @@ export class Hollow {
               lungeT[i] = lungeTime;
               lx[i] = nx;
               lz[i] = nz;
+              if (this.onLunge) this.onLunge(pd);
+            }
+          } else if (motion && hunt && k === SHAMBLER) {
+            // Nothing glides. A Shambler lurches: its speed swings about its base, each to its
+            // own phase. A starer, in sight of the player, now and then stops dead with its
+            // eyes bright, then rushes.
+            gait = 1 + lurchDepth * Math.sin(time * lurchRate + phase[i] * 3);
+            if (starer[i]) {
+              if (stareT[i] > 0) {
+                stareT[i] -= dt;
+                gait = stareT[i] > rushTime ? 0 : rushSpeed;
+              } else if (d < stareRange) {
+                stareCd[i] -= dt;
+                if (stareCd[i] <= 0 && d > 3) {
+                  stareCd[i] = stareMin + Math.random() * stareSpan;
+                  stareT[i] = stareTime + rushTime;
+                  gait = 0;
+                }
+              }
             }
           }
         }
-        ix += vx[i] * dt;
-        iz += vz[i] * dt;
+        ix += vx[i] * gait * dt;
+        iz += vz[i] * gait * dt;
         yaw[i] = dampAngle(yaw[i], Math.atan2(nx, nz), 6, dt);
+        if (k === BRUTE) {
+          // a Brute's walk has a beat: the body dips at each footfall, heard and felt up close
+          stepT[i] += dt;
+          if (stepT[i] >= stepEvery) {
+            stepT[i] -= stepEvery;
+            if (pd < stepHear && this.onStep) this.onStep(pd);
+          }
+        }
       }
       // Never inside the player, whoever moved; touching hurts.
       if (active) {
@@ -429,6 +494,7 @@ export class Hollow {
       }
       this.write(i, time);
     }
+    this.nearCount = near;
     this.bodies.instanceMatrix.needsUpdate = true;
     this.eyes.instanceMatrix.needsUpdate = true;
     this.shadows.instanceMatrix.needsUpdate = true;
@@ -436,7 +502,21 @@ export class Hollow {
     this.eyes.instanceColor.needsUpdate = true;
   }
 
-  // Every rendered frame: the sway clock, the lantern's reach, the slight flicker of every eye.
+  // How bright one's eyes are now: dim while frozen or stunned, twice over while it stares,
+  // times its own flicker.
+  eyeLevel(i) {
+    const cfg = this.cfg;
+    let e = this.frost[i] > 0 || this.stun[i] > 0 ? 0.12 : 1;
+    if (cfg.lurch > 0) {
+      if (this.starer[i] && this.stareT[i] > cfg.rushTime) e *= cfg.stareEyes;
+      e *= this.flick[i];
+    }
+    return e;
+  }
+
+  // Every rendered frame: the sway clock, the lantern's reach, the slight flicker all the eyes
+  // share, and each pair's own: an eighth of them, a different eighth each frame, take a new
+  // brightness from a rhythm of their own.
   update(time, radius) {
     const cfg = this.cfg;
     this.shadows.visible = cfg.hollowShadow > 0;
@@ -445,19 +525,36 @@ export class Hollow {
     u.uRadius.value = radius;
     const f = 1 + 0.08 * Math.sin(time * 11.3) * Math.sin(time * 3.7 + 1.1) + 0.04 * Math.sin(time * 23.1);
     this.eyes.material.color.setScalar(cfg.hollowEyeIntensity * f);
+    if (cfg.lurch <= 0) return;
+    const depth = cfg.eyeFlicker;
+    const { state, kind, phase, flick, eyeRGB, eyeCol } = this;
+    this.flickAt = (this.flickAt + 1) & 7;
+    for (let i = this.flickAt; i < this.capacity; i += 8) {
+      if (state[i] !== ALIVE) continue;
+      const p = phase[i];
+      flick[i] = 1 + depth * Math.sin(time * (4 + p * 1.3) + p * 9) * Math.sin(time * (1.3 + p * 0.37) + p * 4);
+      const b = this.eyeLevel(i);
+      const e = kind[i] * 3, j = i * 3;
+      eyeCol[j] = eyeRGB[e] * b;
+      eyeCol[j + 1] = eyeRGB[e + 1] * b;
+      eyeCol[j + 2] = eyeRGB[e + 2] * b;
+    }
+    this.eyes.instanceColor.needsUpdate = true;
   }
 
-  // One instance into the meshes: position, facing, bob and lean, the kind's proportions and
-  // the dissolve shrink in the matrix; heat and frost for the body and the eye colour (dimmed
-  // while frozen or stunned) in the instance colours; the shadow flat on the ground under it,
-  // 2 cm up, as wide as the body and shrinking with it.
+  // One instance into the meshes: position, facing, bob, lean and twitch, the kind's
+  // proportions and the dissolve shrink in the matrix; heat and frost for the body and the eye
+  // colour (eyeLevel) in the instance colours; the shadow flat on the ground under it, 2 cm up,
+  // as wide as the body and shrinking with it.
   write(i, time) {
+    const cfg = this.cfg;
     const k = this.kind[i];
     const s0 = this.scale[i];
     const held = this.frost[i] > 0 || this.stun[i] > 0;
     const ph = (held ? 0 : time * 2.6) + this.phase[i];
     let s = s0;
-    let y = Math.sin(ph) * 0.06;
+    // a Brute's body dips with its footfalls; the others bob like smoke
+    let y = k === BRUTE ? -0.06 * Math.cos((this.stepT[i] / Math.max(0.2, cfg.bruteStepEvery)) * 6.2832) : Math.sin(ph) * 0.06;
     let heat = this.ignite[i];
     const frostAmt = this.frost[i] > 0 ? Math.min(1, this.frost[i] * 2) : 0;
     if (this.state[i] === DYING) {
@@ -466,8 +563,13 @@ export class Hollow {
       y -= (1 - left) * 0.4;
       heat = frostAmt > 0 ? 0 : 1 + this.cfg.deathFlash * left; // the flash, falling as it shrinks
     }
-    const lean = 0.12 + Math.sin(ph + 1.3) * 0.05;
-    this._e.set(lean, this.yaw[i], 0, 'YXZ');
+    const lean = 0.12 + Math.sin(ph + 1.3) * 0.05 + this.lean[i];
+    // now and then a Shambler's head is thrown to one side and back: a fifth of a second
+    let roll = 0;
+    if (k === SHAMBLER && !held && cfg.lurch > 0 && Math.sin(time * cfg.twitchRate + this.phase[i] * 5.3) > 0.985) {
+      roll = cfg.twitchAngle * Math.sin(time * 43 + this.phase[i]);
+    }
+    this._e.set(lean, this.yaw[i], roll, 'YXZ');
     this._q.setFromEuler(this._e);
     this._p.set(this.x[i], y, this.z[i]);
     const sxz = s * this.kSxz[k];
@@ -482,7 +584,7 @@ export class Hollow {
     this.bodyCol[j] = heat;
     this.bodyCol[j + 1] = frostAmt;
     this.bodyCol[j + 2] = this.phase[i];
-    const dim = held ? 0.12 : 1;
+    const dim = this.eyeLevel(i);
     const e = k * 3;
     this.eyeCol[j] = this.eyeRGB[e] * dim;
     this.eyeCol[j + 1] = this.eyeRGB[e + 1] * dim;

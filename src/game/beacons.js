@@ -267,6 +267,28 @@ export class Beacons {
     return false;
   }
 
+  // True when a post, lit or not, stands within r metres of the point.
+  postNear(x, z, r) {
+    const r2 = (r + 0.2) * (r + 0.2);
+    for (let i = 0; i < this.n; i++) {
+      const dx = this.fx[i] - x, dz = this.fz[i] - z;
+      if (dx * dx + dz * dz < r2) return true;
+    }
+    return false;
+  }
+
+  // Metres from the point to the nearest beacon lit this run, Infinity when there is none.
+  litDistance(x, z) {
+    const lx = this.litX, lz = this.litZ;
+    let best = Infinity;
+    for (let i = 0; i < lx.length; i++) {
+      const dx = lx[i] - x, dz = lz[i] - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) best = d2;
+    }
+    return Math.sqrt(best);
+  }
+
   // The lit beacons near the player burn what comes close, at dps.
   addBurners(hollow, radius, dps) {
     for (let k = 0; k < this.nearCount; k++) hollow.addBurner(this.litX[this.near[k]], this.litZ[this.near[k]], radius, dps);

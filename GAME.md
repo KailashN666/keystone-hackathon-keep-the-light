@@ -5,7 +5,7 @@
 Keep the last lantern lit through one night on the veld. Escape the skelms. Skelms (one skelm, many
 skelms: a word for rascals) are shadow things with ember eyes that pour out of the dark; light burns
 them. The lantern burns oil, the embers of the burnt make you stronger, old lamp posts can be lit
-along the way and now and then a power lies glinting in the grass. Survive until dawn, five minutes,
+along the way and now and then a power stands in a column of light in the grass. Survive until dawn, five minutes,
 and the sun rises; let the light go out, or let them take you, and the night ends there.
 
 The code calls the Skelms `hollow` (`hollow.js`, `hollowMesh.js`, the `hollow*` tunables); only the
@@ -22,7 +22,8 @@ player and this document say Skelm.
 - An upgrade card is chosen by click or tap, or with 1, 2, 3.
 - Space pauses. Escape pauses too, and so does a small pause button at the top right for phones.
   A tab in the background pauses the game on its own. Nothing pauses while the cards are up. The
-  pause screen carries three lines of help and the brightness slider.
+  pause screen carries three lines of help and the two sliders, brightness and volume.
+- M mutes and unmutes the sound, in any state.
 - Enter or Space begins from the title and plays again from the end screens.
 - The title screen says "click or tap to begin" and, smaller, "arrows or hold the mouse to walk".
 
@@ -45,7 +46,8 @@ the two about low oil go to the front. Each is said once a run, on every run, Ag
 |---|---|
 | "Hold to walk. Keep the lantern lit until dawn." | on begin from the title, 4 s |
 | "Shamblers. Stooped shades with ember eyes." | when the intro line has gone (1 s in after Again) |
-| "Oil. Walk over it." | the first time a can of oil appears, at 0:20 |
+| "Oil. Walk over it." | when the first can of oil lands, at 0:15 |
+| "A power. Walk over it." | when the first power lands, at 0:40 |
 | "A lamp post. Stand by it." | the first time the player comes within 6 m of an unlit lamp post |
 | "Oil is running low." | the first time the oil falls under 40 |
 | "The lantern is dying." | the first time the oil falls under 15 |
@@ -54,13 +56,20 @@ the two about low oil go to the front. Each is said once a run, on every run, Ag
 | "The Swell." | 3:00 |
 
 The pause screen has three lines of help under "space or tap to continue": "Skelms burn in your
-light. Keep them in it.", "Oil cans glint amber. Walk over them.", "Stand by a lamp post to light
-it.". All of these are in the config.
+light. Keep them in it.", "Oil cans stand in a column of light. Walk over them.", "Stand by a lamp
+post to light it.". All of these are in the config.
 
 ### The player
 
 A lone figure in a long coat and a hat, the lantern held out in front in the right hand. 100 health,
-no regeneration. Walk speed 5 m/s. The figure turns to face the direction of travel; the lantern swings
+no regeneration.
+
+There are no health pickups and there will be none: that is a decision, not a gap. A hundred health
+is enough for the night for a player who keeps the skelms in the light, and Vigour on a card (25
+more health, 25 healed on the pick) is the only healing there is. What runs out is oil; the thing
+the player goes looking for is always the same thing, and it is never mistaken for anything else.
+
+Walk speed 5 m/s. The figure turns to face the direction of travel; the lantern swings
 with it, so the light always sits a little ahead. The coat is a dark brown lit by the moon, by the
 figure's own lantern and by any lit beacon, with a warm rim at its edges.
 
@@ -93,13 +102,33 @@ on a soft dark disc of shadow, so a skelm reads against lit ground.
 
 | Kind | From | Look | Health | Speed | Touch | Cooldown | What it does |
 |---|---|---|---|---|---|---|---|
-| Shambler | 0:00 | stooped (1.0 to 1.3 times the body), ember eyes `#ff8a2a` | 32 | 2.2 m/s | 6 | 0.8 s | walks at you, a little drift in its step |
+| Shambler | 0:00 | stooped (1.0 to 1.3 times the body, one in twelve a tall one at 1.5), ember eyes `#ff8a2a` | 32 | 2.2 m/s | 6 | 0.8 s | lurches at you, a little drift in its step; one in five stops to stare, then rushes |
 | Runner | 1:00 | thin and tall (0.7 across, 1.1 up), pale eyes `#ffd9a0` | 12 | 3.4 m/s | 5 | 0.6 s | comes in packs of four; every 3 s within 14 m it lunges for 1.2 s at 6.5 m/s, straight at where you were |
 | Brute | 2:00 | broad and hunched (1.8 times the size), coal red eyes `#ff3a1a` | 180 | 1.6 m/s | 14 | 1.2 s | shoves you 2.5 m away over 0.3 s on contact; leaves 5 embers |
 
 They push each other apart (a uniform grid finds neighbours) so they flow around the light instead of
 stacking, and they are never inside the player: whoever moved, a skelm is kept at arm's length every
 step, which is also why a shove can never end inside a Brute.
+
+How they move. Nothing glides evenly, and nothing comes silently (see Sound):
+
+- Shamblers lurch. A Shambler's speed swings between 0.5 and 1.5 times its base, each to its own
+  phase, about 1.1 s a swing; the mean is unchanged. Now and then its head is thrown to one side
+  and back, a fifth of a second.
+- One Shambler in five is a starer. In sight of the player (within 12 m, further than 3 m), every 6
+  to 10 s, it stops dead for 0.6 s with its eyes twice as bright, then rushes at 1.4 times its
+  speed for 1 s.
+- One Shambler in twelve is a tall one, 1.5 times the body. It is a look, not another kind: the
+  same health and touch.
+- Every kind leans toward the player as it closes: from 9 m in, up to 0.24 rad more at arm's
+  length.
+- Every pair of eyes flickers to its own rhythm, 30 percent either side of its brightness: an
+  eighth of the instances take a new value each frame, a different eighth each time, on top of
+  the slight flicker they all share.
+- A Brute's walk has a beat: a footfall every 0.85 s, the body dipping with each. Within 10 m a
+  footfall is heard; within 8 m the camera gives a small low rumble, stronger the nearer it is.
+
+`lurch` 0 turns all of this off and they glide as they did.
 
 Burning is legible, and a burning skelm is still a shadow. Inside the lantern's reach a skelm takes
 only a warm edge; its body stays near black. In the light it ignites: over 0.6 s fire rises from the
@@ -173,19 +202,56 @@ oil ran dry." or "The skelms took you.". The oil gauge sits under the health bar
 under 25. The game says so twice, once each a run: "Oil is running low." under 40 and "The lantern is
 dying." under 15.
 
-Oil cans: a small dark can under a bright amber glint in a wide soft halo, with a small flame
-standing over it, so it reads at a glance. One appears every 20 s from 0:20, 8 to 14 m from the
-player (the camera shows about ten metres around the figure) and never inside the light or within
-8 m of a lit beacon. The first can of a run lands on screen wherever the player is looking, with the
-line "Oil. Walk over it."; after that, seven times in ten a can lies somewhere behind the direction
-of travel. At most three in the world, and one left 30 m behind is gone, so there is always room for
-the next one near the player. Touched, it gives 40 oil
-and the flame flares. Brighter costs oil, so a wide light is paid for.
+Oil cans: a small dark can standing in a column of white gold light with a soft ring on the ground
+under it (see Items), under its own glint and small flame. The first lands at 0:15, the next at
+0:35, then one every 20 s. Touched, a can gives 40 oil and the flame flares. At most three in the
+world, and one left 30 m behind is gone, so there is always room for the next one near the player.
+Brighter costs oil, so a wide light is paid for.
 
-Edge markers: while the oil is under 60 the nearest can, and every pickup for as long as it lies
-there, is pointed at by a small soft dot in its colour at the edge of the screen, in its direction.
-The dot fades with distance (never below a third), is gone when the thing itself is on screen, and
-the oil's dot pulses while the gauge does.
+Until the player has collected a can this run, every can is shown to them: it lands on screen
+wherever they are looking, near (5.5 to 8.5 m away, never inside the light), inside a wide circle
+3 m across that breathes for 12 s or until the can is taken, and the dot at the screen's edge
+points at it whatever the oil level, pulsing. The first of them brings the line "Oil. Walk over
+it.". Once a can has been collected the cans go back to the veld: 8 to 14 m from the player, seven
+times in ten somewhere behind the direction of travel, never within 8 m of a lit beacon.
+
+Edge markers: while the oil is under 60 (and until the first can has been collected, whatever the
+oil) the nearest can, and every pickup for as long as it lies there, is pointed at by a small soft
+dot in its own colour at the edge of the screen, in its direction. The dot fades with distance
+(never below a third), is gone when the thing itself is on screen, and the oil's dot pulses while
+the gauge does.
+
+### Items
+
+A can of oil and the four powers are the things lying on the veld that are walked over. The fault
+they answer: a small glint among ember eyes and burning skelms is one more amber point, and the
+player cannot tell an item from an enemy. So every item has a shape no skelm has and a colour no
+skelm wears.
+
+- A column of light stands over it: 3 m tall, 0.4 m wide at the foot and narrowing to a quarter of
+  that at the top, bright along its axis with a soft halo beside it, thinning out upward, pulsing
+  slowly. It is additive, tested against the depth buffer and never written to it, drawn after
+  the mist, and fogged only lightly (45 percent at the fog's far end), so it carries. All the
+  beams are one instanced mesh of quads that turn about their own foot to face the camera.
+- A soft ring lies on the ground under it, 1.4 m across, in the same colour: a second instanced
+  mesh, which also draws the wide circle of an item not yet learned.
+- The glint stays, and a can keeps its small flame.
+
+| Item | Colour | |
+|---|---|---|
+| Oil | white gold | `#ffe6a0` |
+| Wildfire | red orange | `#ff5a1a` |
+| Frost | cyan | `#7fdcff` |
+| Thunder | violet white | `#c9b8ff` |
+| Will-o'-the-wisp | green | `#8cff7a` |
+
+The beam, the ring, the glint, the edge marker and (for a power) the timer bar and its effect on
+the ground all take the one colour. Skelms are ember orange, pale and coal red; fire is yellow and
+orange.
+
+Nothing is ever put down in the strip of the view the top bar covers (110 px), within 1.5 m of a
+prop or a lamp post, or inside the light. A place that fails any of these is tried again, up to
+32 times, and then a second later.
 
 ### Beacons
 
@@ -202,21 +268,24 @@ A beacon is a place to fight from, not to wait at: inside a lit beacon's 5 m the
 
 ### Pickups
 
-Timed powers, touched to use, no inventory. One appears every 45 s from 0:40, 10 to 16 m from the
-player, at most two in the world; each is a large glint that blooms in its own colour, pointed at by
-an edge marker while it is off screen, and a timer bar under the top bar runs while it lasts.
+Timed powers, touched to use, no inventory. One appears every 45 s from 0:40, at most two in the
+world; each stands in a column of light of its own colour over a ring and a large glint (see
+Items), is pointed at by an edge marker while it is off screen, and a timer bar under the top bar
+runs while it lasts. Until the player has taken a power this run, each one lands on screen, near,
+in the wide circle, exactly as the first cans do, and the first brings the line "A power. Walk
+over it."; after that they lie 10 to 16 m from the player.
 
-| Pickup | Glint | Lasts | What it does |
+| Pickup | Colour | Lasts | What it does |
 |---|---|---|---|
-| Wildfire | gold | 12 s | the light's radius doubles, everything inside is alight at once, and every skelm flees |
-| Frost | pale blue | 8 s | every skelm within 14 m freezes: still, eyes dim, body pale; the frozen burn at double rate and die in pale shards; a pale disc of frost fades on the ground |
-| Thunder | white | 5 s | a white flash; every skelm within 10 m is thrown back 6 m over 0.4 s and stunned for 5 s, Runners among them die outright; a dark scorch fades over 10 s |
+| Wildfire | red orange | 12 s | the light's radius doubles, everything inside is alight at once, and every skelm flees |
+| Frost | cyan | 8 s | every skelm within 14 m freezes: still, eyes dim, body pale; the frozen burn at double rate and die in pale shards; a pale disc of frost fades on the ground |
+| Thunder | violet white | 5 s | a white flash; every skelm within 10 m is thrown back 6 m over 0.4 s and stunned for 5 s, Runners among them die outright; a dark scorch fades over 10 s |
 | Will-o'-the-wisp | green | 10 s | a green light drifts away from the player at 3 m/s and every skelm chases it; then it bursts and burns everything within 4 m of it |
 
 ### Events
 
-The game emits named events on a small bus (`events.js`) and listens to none of them: sound attaches
-there without touching gameplay.
+The game emits named events on a small bus (`events.js`) and listens to none of them: sound
+(`audio.js`) attaches there without touching gameplay.
 
 | Event | Payload | When |
 |---|---|---|
@@ -232,21 +301,82 @@ there without touching gameplay.
 | `lowoil` | `oil` | once each time the gauge falls under 25 |
 | `death` | `cause`, `time` | `skelms` or `oil` |
 | `dawn` | `time` | the night is survived: fired at the start of the sunrise |
+| `streak` | none | a kill streak: the lantern flares |
+| `lunge` | `dist` | a Runner begins a lunge, `dist` metres from the player |
+| `step` | `dist` | a Brute's footfall within 10 m, `dist` metres from the player |
 
 Kinds are 0 Shambler, 1 Runner, 2 Brute.
+
+### Sound
+
+All of it is synthesised in the browser with WebAudio as the game is played; there is no audio
+file. `audio.js` listens on the event bus and is handed a little of the run each frame (the
+state, the skelms within 12 m, health, oil, the phase, how far through the night and the dawn,
+the distance to the nearest windpump, lit beacon and Will-o'-the-wisp, what is left of Wildfire).
+Nothing in the game waits on it: where there is no WebAudio, or if anything in it ever throws,
+the game plays on in silence.
+
+- A browser lets no page make a sound before the player has touched it, so nothing is built
+  until the first click, tap or key, which is usually the title's begin. The context is resumed
+  on any later touch that finds it asleep and when the tab comes back; a tab in the background is
+  silent.
+- One small graph is built once and never added to: the layers below, six pooled voices for
+  pitched sounds and six for noise, one more for what is heard from far off, a master gain and a
+  soft limiter so stacked sounds never clip. Oscillators are started once and left running at no
+  level: a sound is an envelope on a gain that is already there. Every level moves by a time
+  constant, so nothing clicks; every event sound is rate limited; nothing is allocated per frame.
+- The volume slider and M go through the master gain. Paused, everything falls to 30 percent.
+  While the upgrade cards are up the world is heard through a low pass at 460 Hz, which opens
+  again on the pick.
+
+| Layer | Heard | What it is |
+|---|---|---|
+| Wind | always | a wide band of noise whose level and tone change every 2.5 to 6 s, a thin whistle in it |
+| Drone | all night | a low tone that climbs from 44 to 58 Hz, and grows, as the night goes on |
+| Insects | at night | a few quick chirps, every 2 s or so at 0:00, thinning to every 9 s by dawn |
+| Windpump | within 20 m of one | a pitch bent creak every 4 to 5 s, louder the nearer |
+| The horde | follows the skelms within 12 m | a whisper: two bands of noise that drift and trade level, like breath through teeth; ten skelms give two thirds of it. They are heard before they are seen |
+| Lantern | while it burns | a soft crackle, about seven pops a second; under 15 oil it sputters, faster as the oil goes |
+| Whoosh | a can of oil; a kill streak | a rising rush of noise, the streak's shorter and brighter; at most one in 0.3 s |
+| Hiss | a skelm catches fire | pitch varied, a Runner's higher and a Brute's lower; at most eight a second |
+| Puff | a skelm burns away | soft and low; at most ten a second |
+| Thud | the player is touched | dull; a Brute's shove is heavier and longer |
+| Heart | health under 30 | two beats, 1.05 s apart at 30 and 0.5 s at nothing; silent above 30 |
+| Shriek | a Runner lunges | a rising, breaking cry, quieter with distance; at most one in 0.35 s |
+| Footfall | a Brute's step within 10 m | a low thump in step with its walk, louder the nearer |
+| Bell | a level | one low bell, clear of the low pass |
+| Wildfire | while it lasts | a whoosh as it catches, then a roar that fades over its 12 s |
+| Frost | on the pick | a crystalline shimmer of high pings over cold air |
+| Thunder | on the pick | a crack, then a low boom rolling away |
+| Will-o'-the-wisp | while it drifts | a hum that follows it, fainter as it goes |
+| Beacon | lit; and within 15 m of a lit one | a clink and a warm hum as it catches; then a faint hum near it |
+| A phase | Runners, Brutes, the Swell | three distant shrieks; four beats of a distant drum; the wind rises to about twice itself and stays risen |
+| Dawn | from 5:00 | the drone glides to the root of a major chord that swells over ten seconds, birds (short rising chirps, a few before the sun and many after), the wind calms |
+| Death | the run ends | everything cuts to one low tone and the wind |
+
+Nothing sounds for the UI. Every level, pitch and timing is a named constant at the top of
+`audio.js`; `sound` 0 in the config is silence.
 
 ### States
 
 - Title: the world alive behind it, fourteen skelms drifting at the edge of the light, a low poster
   camera creeping in slowly. "Keep the last lantern lit through one night on the veld. Escape the
-  skelms.", "click or tap to begin", "arrows or hold the mouse to walk".
+  skelms.", then three small lines of lore under it: "On the veld, when the last fire dies, the
+  skelms come.", "You have one lantern and one night.", "Keep the light.". "click or tap to
+  begin", "arrows or hold the mouse to walk", and under those, once there is one, the best night
+  played in this browser (see Records). The two sliders small in the bottom right corner,
+  "version one" small in the bottom left.
 - Playing: the HUD (below), the lines, the timer of a power, the edge markers, the cards.
-- Paused: "Paused", "space or tap to continue", the three lines of help, the brightness slider.
+- Paused: "Paused", "space or tap to continue", the three lines of help, the brightness and volume
+  sliders.
 - Dead: "The light went out", the line that says why, time survived, skelms burned, embers, level,
-  beacons, "again". The camera sinks back to the poster view while the lantern dies.
+  beacons, "new best" under each record beaten, the build taken as one line ("Brighter 2 · Wisps 1
+  · Hotter 3", in the order each was first taken; an upgrade with one rank is named without a
+  number), "again". The camera sinks back to the poster view while the lantern dies.
 - Dawning: the twelve seconds of sunrise after a night survived. Nothing can be done and nothing
   can hurt.
-- Dawn: the same stats under "You kept the light" and "Dawn on the veld.", and "again".
+- Dawn: the same stats, marks and build under "You kept the light" and "Dawn on the veld.", and
+  "again".
 
 Every overlay is HTML over the canvas.
 
@@ -262,10 +392,25 @@ One bar across the top. Its icons are inline SVG drawn by hand on a 16 pixel gri
   narrow screens the words go and the icons and numbers stay.
 - Under the bar, the timer of a power while one lasts. At the screen's edge, the markers.
 
-Brightness is the only setting: a slider labelled "brightness", 0.6 to 1.8, default 1.0, on the pause
-screen and small in a corner of the title. It multiplies the finished frame before the vignette. It
-is kept between visits in the browser's local storage; where there is no storage the game runs the
-same and the choice lasts for the visit.
+There are two settings, side by side on the pause screen and small in a corner of the title. A
+slider labelled "brightness", 0.6 to 1.8, default 1.0, multiplies the finished frame before the
+vignette. A slider labelled "volume", 0 to 1, default 0.7, sets the master level of the sound; M
+mutes, and the label reads "muted" while it does. Both are kept between visits in the browser's
+local storage (the mute is not: every visit starts with sound); where there is no storage the game
+runs the same and the choices last for the visit.
+
+### Records
+
+Kept per browser, in local storage, in try and catch like the settings: the longest night
+survived, the most skelms burned in one night, the highest level reached, and the number of dawns
+reached. A night counts when it ends, either way.
+
+- The title shows one small line under the cue, "best night 3:42 · 212 burned", with " · 2 dawns"
+  after it once a dawn has been reached. It is absent until a night has been played.
+- On an end card "new best" stands under the time, the skelms burned or the level when that
+  number beat the record. The first night ever sets the records and beats none.
+
+`records` 0 switches both off. Without storage the records last for the visit.
 
 Fear: under 30 health the red pulse of a hit does not quite fade. The edge of the frame keeps a
 faint red and the vignette breathes, about once in three seconds, until the player is healed above 30.
@@ -324,7 +469,8 @@ are fixed.
 
 Glints (oil cans, pickups, the glow of lit lamps, wisps, patches of fire, the ball of fire of a
 death) are soft points with a hot core, each its own colour, drawn additively in one call so they
-bloom; the same call draws the small flame over a can.
+bloom; the same call draws the small flame over a can. The columns of light over the items and the
+rings under them are two more draw calls (see Items).
 
 The frame is brighter than it was: the moon's light is 1.4 times and the ambient 1.3 times their
 first values, and the exposure is 1.3.
@@ -337,7 +483,7 @@ thunder. There are no shadow maps; the skelms' contact shadows are soft discs.
 
 Camera: in play, three quarter top down, 13 m up and 8.5 m back, looking at a point a little ahead of
 the player in the direction of travel and following with a soft lag; a short shake on damage, a
-longer one from a Brute. At least 10 m stays visible either side of the player on narrow screens. On
+longer one from a Brute, and a small low rumble at a Brute's footfall within 8 m. At least 10 m stays visible either side of the player on narrow screens. On
 the title and the end screens a low poster camera behind and to the side of the figure. The two poses
 blend over 1.8 s.
 
@@ -361,10 +507,11 @@ every step or frame; the rest are pushed into the live objects when a debug inpu
 upgrades are applied on top at run time and never written back.
 
 - The night: `nightLength`.
-- Text: `textTagline`, `textIntro`, `textDeathSkelms`, `textDeathOil`, `textDawn`, the hints
-  (`textOilCan`, `textOilLow`, `textOilDying`, `textLampPost`), the help (`textHelp1` to `textHelp3`),
-  the four `announce*` lines, `announceHold`, `announceFirst`, `announceAgain`, and when the hints
-  are said: `hintOilLow`, `hintOilDying`, `hintLampPost`.
+- Text: `textTagline`, the lore (`textLore1` to `textLore3`), `textVersion`, `textIntro`,
+  `textDeathSkelms`, `textDeathOil`, `textDawn`, the hints (`textOilCan`, `textPower`, `textOilLow`,
+  `textOilDying`, `textLampPost`), the help (`textHelp1` to `textHelp3`), the four `announce*`
+  lines, `announceHold`, `announceFirst`, `announceAgain`, and when the hints are said:
+  `hintOilLow`, `hintOilDying`, `hintLampPost`.
 - Player: `playerHealth`, `playerSpeed`, `playerTurnRate`, `figureColor`.
 - Lantern: `lanternRadius`, `lanternDamageCentre`, `lanternDamageEdge`, where it is held, the point
   light, flicker, the shader pool (`lanternPoolStrength`, `lanternPoolFalloff`, `lanternPoolReach`,
@@ -372,7 +519,12 @@ upgrades are applied on top at run time and never written back.
   `lanternDimOnHit`, colours.
 - Skelms: the Shambler's `hollow*` entries (health, speed, drift, separation, contact, scale,
   `hollowShadow`, dissolve, shed rate, colours, eyes, the title crowd, `hollowFleeTime`); `runner*`;
-  `brute*`; `swell*`.
+  `brute*` (`bruteStepEvery`, `bruteStepHear`, `bruteRumbleRange` and `bruteRumble` among them);
+  `swell*`.
+- How they move: `lurch`, `lurchDepth`, `lurchPeriod`, `twitchAngle`, `twitchRate`, `stareShare`,
+  `stareMinGap`, `stareMaxGap`, `stareRange`, `stareTime`, `stareEyes`, `rushSpeed`, `rushTime`,
+  `leanClose`, `leanFrom`, `eyeFlicker`, `tallShare`, `tallScale`; `whisperRadius` (the skelms
+  counted for the whisper of the horde).
 - Spawning: the grace, `spawnRateStart`, `spawnRateEnd`, `spawnMax`, `spawnRadius`, `spawnRadiusStep`,
   `spawnBias`, `spawnBiasArc`, `spawnBiasSpeed`; the mix: `runnerFrom`, `runnerPackSize`,
   `runnerPackChance`, `runnerPackChanceSwell`, `bruteFrom`, `bruteEveryStart`, `bruteEveryEnd`,
@@ -388,6 +540,13 @@ upgrades are applied on top at run time and never written back.
   (`oilCanBeaconGap` among them), `itemMinDist` and `itemMaxDist` for cans, `powerMinDist` and
   `powerMaxDist` for pickups, `itemTouch`, `itemDespawn`; the markers: `markers`, `markerOilBelow`,
   `markerMargin`, `markerFar`.
+- Items: where one that must be seen lands (`itemSeeMin`, `itemSeeMax`), where nothing lands
+  (`itemTopBar`, `itemPropGap`), the wide circle (`itemHailTime`, `itemHailRing`), the ring
+  (`itemRing`), the column of light (`beams`, `beamHeight`, `beamWidth`, `beamTop`, `beamGain`,
+  `beamPulse`, `beamFog`); the colours are `oilCanColor`, `wildfireColor`, `frostColor`,
+  `thunderColor` and `decoyColor`.
+- Sound and records: `sound`, `soundVolume`, `records`. The levels and timings of the sounds
+  themselves are named constants at the top of `audio.js`.
 - Beacons: `beacons`, `beaconChance`, `beaconKeepOut`, `beaconTouch`, `beaconCharge`, `beaconRadius`.
 - Pickups: `powers`, `powerFrom`, `powerEvery`, `powerMax`, `wildfire*`, `frost*`, `thunder*`,
   `scorchTime`, `willowisp`, `decoy*`.
@@ -402,21 +561,27 @@ upgrades are applied on top at run time and never written back.
   `dawnWaveSpeed`, `dawnRose`, `dawnAmber`, `dawnZenith`, `dawnSunColor`, `dawnSunIntensity`,
   `dawnAmbientColor`, `dawnAmbientIntensity`.
 
-`oil`, `beacons`, `powers`, `levels`, `willowisp`, `lightning`, `adaptiveQuality`, `markers` and
-`dawnSequence` are switches: 1 is on, 0 is off.
+`oil`, `beacons`, `powers`, `levels`, `willowisp`, `lightning`, `adaptiveQuality`, `markers`,
+`dawnSequence`, `beams`, `lurch`, `sound` and `records` are switches: 1 is on, 0 is off.
 
 ## 3. Planned
 
-Not in yet, in rough order:
+Version one, still to come, in order:
 
-- Sound, attached to the event bus: wind, the windpump creak, the lantern's hiss, a skelm catching
-  fire, the ember chime, the level up, thunder, and the dawn.
-- A phone layout: the top bar is built for a wide screen and only shrinks on a narrow one; the
-  cards, the markers and the slider have not been tried under a thumb.
+- NightNight Ma at 4:00: one great skelm that the night has been building toward.
+- The phone layout: the top bar is built for a wide screen and only shrinks on a narrow one; the
+  cards, the markers, the two sliders and the title's corners have not been tried under a thumb.
+- Mercy: whether and how the night eases for a player who is about to lose it. Not designed yet.
 - Balance from people. The numbers have only been tried by scripted test players that walk in a
-  fixed way: how long a tank lasts, how thick the skelms come, the cost of a level, the Runner's
-  lunge, the Brute's health, the Swell.
-- NightNight Ma at 4:00, as an idea: one great skelm that the night has been building toward.
-- A second beauty pass: a better figure, textured kraal stone, the farmhouse smoke, shooting stars,
-  each skelm's eyes flickering to its own rhythm, a body of its own for each kind.
+  fixed way, and by one person who could not find the oil: how long a tank lasts, how thick the
+  skelms come, the cost of a level, the Runner's lunge, the Brute's health, the Swell. Nothing is
+  to be read from the runs played before the oil could be seen.
+
+Version two, a list and no promise:
+
+- Sound placed left and right by where it comes from; a voice for each kind of skelm; music, if
+  the night wants any.
+- A body of its own for each kind, a better figure, textured kraal stone, the farmhouse smoke,
+  shooting stars.
 - Collisions with props, and a world that wraps or bounds so a long run never leaves the veld.
+- More cards and more powers; nights of other lengths; a record shared by the team.

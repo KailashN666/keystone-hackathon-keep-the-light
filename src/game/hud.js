@@ -1,8 +1,9 @@
-// Every overlay is HTML over the canvas: the title, the top bar (health, oil, the clock, the
-// level, embers, beacons, skelms burned), the intro line and the lines that follow it, the timer
-// of a power, the dots at the screen edge that point at oil and pickups, the upgrade cards,
-// pause with its help and the brightness slider, death and dawn. Everything here runs on real
-// time.
+// Every overlay is HTML over the canvas: the title with its lore, the best night and the
+// version, the top bar (health, oil, the clock, the level, embers, beacons, skelms burned), the
+// intro line and the lines that follow it, the timer of a power, the dots at the screen edge that
+// point at oil and pickups, the upgrade cards, pause with its help and the brightness and volume
+// sliders, death and dawn with the records beaten and the build taken. Everything here runs on
+// real time.
 function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -27,9 +28,11 @@ function icon(name) {
   return s;
 }
 
-function stat(label, value) {
+// One number of an end card; best marks a record beaten.
+function stat(label, value, best) {
   const d = el('div', 'end-stat');
   d.append(el('span', 'end-value', String(value)), el('span', 'end-label', label));
+  if (best) d.append(el('span', 'end-best', 'new best'));
   return d;
 }
 
@@ -147,34 +150,44 @@ export class Hud {
 
     this.sliders = [];
     this.brightness = 1;
+    this.volumeSliders = [];
+    this.volumeLabels = [];
+    this.volume = cfg.soundVolume;
 
+    // The title: the name and the tagline, three small lines of lore under them, the cue, the
+    // best night played here once there is one, the settings and the version in the corners.
     this.titleEl = this.overlay('title');
     const head = el('div', 'title-head');
-    head.append(el('h1', 'game-title', title), el('p', 'tagline', cfg.textTagline));
+    const lore = el('div', 'lore');
+    lore.append(el('p', 'lore-line', cfg.textLore1), el('p', 'lore-line', cfg.textLore2), el('p', 'lore-line', cfg.textLore3));
+    head.append(el('h1', 'game-title', title), el('p', 'tagline', cfg.textTagline), lore);
     const foot = el('div', 'title-foot');
-    foot.append(el('p', 'cue', 'click or tap to begin'), el('p', 'cue-sub', 'arrows or hold the mouse to walk'));
-    const corner = this.slider();
-    corner.classList.add('bright-corner');
-    this.titleEl.append(head, foot, corner);
+    this.recordEl = el('p', 'record hidden', '');
+    foot.append(el('p', 'cue', 'click or tap to begin'), el('p', 'cue-sub', 'arrows or hold the mouse to walk'), this.recordEl);
+    const corner = this.settings();
+    corner.classList.add('settings-corner');
+    this.titleEl.append(head, foot, corner, el('p', 'version', cfg.textVersion));
     this.titleTimer = 0;
 
     this.pausedEl = this.overlay('paused');
     const help = el('div', 'help');
     help.append(el('p', 'help-line', cfg.textHelp1), el('p', 'help-line', cfg.textHelp2), el('p', 'help-line', cfg.textHelp3));
-    this.pausedEl.append(el('h2', 'heading', 'Paused'), el('p', 'cue', 'space or tap to continue'), help, this.slider());
+    this.pausedEl.append(el('h2', 'heading', 'Paused'), el('p', 'cue', 'space or tap to continue'), help, this.settings());
 
     this.deadEl = this.overlay('dead');
     this.deadStats = el('div', 'end-stats');
+    this.deadBuild = el('p', 'build hidden', '');
     this.deadLine = el('p', 'tagline', cfg.textDeathSkelms);
     this.deadAgain = el('button', 'again', 'again');
     this.deadAgain.type = 'button';
-    this.deadEl.append(el('h2', 'heading', 'The light went out'), this.deadLine, this.deadStats, this.deadAgain);
+    this.deadEl.append(el('h2', 'heading', 'The light went out'), this.deadLine, this.deadStats, this.deadBuild, this.deadAgain);
 
     this.dawnEl = this.overlay('dawn');
     this.dawnStats = el('div', 'end-stats');
+    this.dawnBuild = el('p', 'build hidden', '');
     this.dawnAgain = el('button', 'again', 'again');
     this.dawnAgain.type = 'button';
-    this.dawnEl.append(el('h2', 'heading', 'You kept the light'), el('p', 'tagline', cfg.textDawn), this.dawnStats, this.dawnAgain);
+    this.dawnEl.append(el('h2', 'heading', 'You kept the light'), el('p', 'tagline', cfg.textDawn), this.dawnStats, this.dawnBuild, this.dawnAgain);
 
     this.onBegin = null;
     this.onResume = null;
@@ -182,6 +195,7 @@ export class Hud {
     this.onPause = null;
     this.onPick = null; // (index) a card was chosen
     this.onBrightness = null; // (value) a slider moved
+    this.onVolume = null; // (value) and the other one
     this.titleEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (this.onBegin) this.onBegin();
@@ -221,36 +235,73 @@ export class Hud {
     return o;
   }
 
-  // The brightness slider: the only setting there is. It sits on the pause screen and, small, in
-  // a corner of the title. A touch on it never reaches the overlay under it, so moving it neither
-  // begins nor resumes the game.
-  slider() {
-    const wrap = el('label', 'bright');
-    const input = el('input', 'bright-range');
-    input.type = 'range';
-    input.min = '0.6';
-    input.max = '1.8';
-    input.step = '0.05';
-    input.value = String(this.brightness);
-    input.setAttribute('aria-label', 'Brightness');
+  // The two settings there are, side by side: brightness and volume. They sit on the pause
+  // screen and, small, in a corner of the title. A touch on them never reaches the overlay under
+  // them, so moving one neither begins nor resumes the game.
+  settings() {
+    const wrap = el('div', 'settings');
     for (const name of ['pointerdown', 'pointerup', 'mousedown', 'touchstart', 'click']) {
       wrap.addEventListener(name, (e) => e.stopPropagation());
     }
-    input.addEventListener('input', () => {
-      const v = parseFloat(input.value);
-      if (!Number.isFinite(v)) return;
-      this.setBrightness(v);
-      if (this.onBrightness) this.onBrightness(v);
-    });
-    wrap.append(el('span', 'bright-label', 'brightness'), input);
-    this.sliders.push(input);
+    wrap.append(this.slider('brightness', 0.6, 1.8), this.slider('volume', 0, 1));
     return wrap;
   }
 
-  // Both sliders show the same value.
+  slider(kind, min, max) {
+    const loud = kind === 'volume';
+    const wrap = el('label', 'bright');
+    const input = el('input', 'bright-range');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = '0.05';
+    input.value = String(loud ? this.volume : this.brightness);
+    input.setAttribute('aria-label', loud ? 'Volume' : 'Brightness');
+    input.addEventListener('input', () => {
+      const v = parseFloat(input.value);
+      if (!Number.isFinite(v)) return;
+      if (loud) {
+        this.setVolume(v);
+        if (this.onVolume) this.onVolume(v);
+      } else {
+        this.setBrightness(v);
+        if (this.onBrightness) this.onBrightness(v);
+      }
+    });
+    const label = el('span', 'bright-label', kind);
+    wrap.append(label, input);
+    if (loud) {
+      this.volumeSliders.push(input);
+      this.volumeLabels.push(label);
+    } else {
+      this.sliders.push(input);
+    }
+    return wrap;
+  }
+
+  // Both sliders of a kind show the same value.
   setBrightness(v) {
     this.brightness = v;
     for (const s of this.sliders) if (parseFloat(s.value) !== v) s.value = String(v);
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    for (const s of this.volumeSliders) if (parseFloat(s.value) !== v) s.value = String(v);
+  }
+
+  // M mutes: the volume's label says so.
+  setMuted(on) {
+    for (const l of this.volumeLabels) {
+      l.textContent = on ? 'muted' : 'volume';
+      l.classList.toggle('muted', !!on);
+    }
+  }
+
+  // The best night played in this browser, one small line on the title; nothing until there is one.
+  setRecord(text) {
+    this.recordEl.textContent = text || '';
+    this.recordEl.classList.toggle('hidden', !text);
   }
 
   // state is title, playing, paused, dawning (the sunrise, with the bar fading out), dead or dawn.
@@ -437,11 +488,17 @@ export class Hud {
     this.deadLine.textContent = text;
   }
 
-  setEnd(which, seconds, kills, embers, level, beacons) {
-    const target = which === 'dead' ? this.deadStats : this.dawnStats;
-    target.replaceChildren(
-      stat('survived', formatTime(seconds)), stat('skelms burned', kills), stat('embers', embers),
-      stat('level', level), stat('beacons', beacons)
+  // The numbers of an end card ('dead' or 'dawn'). beat says which records the night beat
+  // (time, burned, level), each marked "new best"; build is the upgrades taken, as one line.
+  setEnd(which, seconds, kills, embers, level, beacons, beat, build) {
+    const dead = which === 'dead';
+    const b = beat || {};
+    (dead ? this.deadStats : this.dawnStats).replaceChildren(
+      stat('survived', formatTime(seconds), b.time), stat('skelms burned', kills, b.burned), stat('embers', embers),
+      stat('level', level, b.level), stat('beacons', beacons)
     );
+    const line = dead ? this.deadBuild : this.dawnBuild;
+    line.textContent = build || '';
+    line.classList.toggle('hidden', !build);
   }
 }

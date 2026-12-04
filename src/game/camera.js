@@ -21,6 +21,7 @@ export class CameraRig {
     this.toLook = new Vector3();
     this.travel = new Vector3(0, 0, 1);
     this.shakeAmp = 0;
+    this.rumbleAmp = 0;
     this.titleTime = 0;
     this.snapNext = true;
     this.setSize(width, height);
@@ -38,6 +39,11 @@ export class CameraRig {
 
   shake(amp) {
     this.shakeAmp = Math.max(this.shakeAmp, amp);
+  }
+
+  // A small low rumble: a Brute's footfall close by.
+  rumble(amp) {
+    this.rumbleAmp = Math.max(this.rumbleAmp, amp);
   }
 
   // Keeps at least cameraMinHalfWidth metres visible either side of the player on narrow screens.
@@ -104,6 +110,12 @@ export class CameraRig {
       _p.x += Math.sin(time * 61.0) * this.shakeAmp;
       _p.y += Math.sin(time * 47.0 + 1.7) * this.shakeAmp * 0.7;
       _p.z += Math.sin(time * 53.0 + 0.4) * this.shakeAmp * 0.5;
+    }
+    // the rumble is slower and mostly up and down: felt, not seen as a shake
+    this.rumbleAmp *= Math.exp(-dt * 5);
+    if (this.rumbleAmp > 0.0005) {
+      _p.y += Math.sin(time * 19.0) * this.rumbleAmp;
+      _p.x += Math.sin(time * 13.0 + 0.9) * this.rumbleAmp * 0.4;
     }
     this.camera.position.copy(_p);
     this.camera.lookAt(_l);

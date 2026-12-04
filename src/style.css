@@ -612,12 +612,22 @@ body {
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
-/* the brightness slider: on the pause screen, and small in a corner of the title */
+/* the settings, brightness and volume side by side: on the pause screen, and small in a corner
+   of the title */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7em 2.2em;
+  margin-top: 2.2em;
+  pointer-events: auto;
+}
+
 .bright {
   display: inline-flex;
   align-items: center;
   gap: 0.8em;
-  margin-top: 2.2em;
   pointer-events: auto;
   font-size: 0.9rem;
   font-variant: small-caps;
@@ -627,24 +637,83 @@ body {
   cursor: default;
 }
 
+.bright-label {
+  min-width: 5.6em;
+  text-align: right;
+}
+
+.bright-label.muted {
+  color: var(--warm);
+}
+
 .bright-range {
-  width: min(46vw, 220px);
+  width: min(40vw, 190px);
   margin: 0;
   accent-color: #e8a84a;
   cursor: pointer;
 }
 
-.bright-corner {
+.settings-corner {
   position: absolute;
   right: calc(16px + env(safe-area-inset-right));
   bottom: calc(14px + env(safe-area-inset-bottom));
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.45em;
   margin: 0;
-  font-size: 0.74rem;
   opacity: 0.8;
 }
 
-.bright-corner .bright-range {
+.settings-corner .bright {
+  font-size: 0.74rem;
+}
+
+.settings-corner .bright-range {
   width: 96px;
+}
+
+/* three small lines of lore under the tagline */
+.lore {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  margin-top: 1.5em;
+}
+
+.lore-line {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-style: italic;
+  font-size: clamp(0.78rem, 2vw, 0.98rem);
+  letter-spacing: 0.06em;
+  color: rgba(239, 230, 214, 0.5);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.lore-line:last-child {
+  color: rgba(255, 190, 110, 0.8);
+}
+
+/* the best night played in this browser, under the cue */
+.record {
+  margin: 1.2em 0 0;
+  font-size: clamp(0.72rem, 2vw, 0.86rem);
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 210, 122, 0.78);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.version {
+  position: absolute;
+  left: calc(16px + env(safe-area-inset-left));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 0.72rem;
+  font-variant: small-caps;
+  letter-spacing: 0.18em;
+  color: rgba(239, 230, 214, 0.42);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
 .heading {
@@ -686,6 +755,26 @@ body {
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--dim);
+}
+
+/* a record beaten, under its number */
+.end-best {
+  font-size: clamp(0.62rem, 1.8vw, 0.74rem);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #ffd27a;
+  text-shadow: 0 0 12px rgba(255, 190, 90, 0.7);
+}
+
+/* the upgrades taken, one line under the numbers */
+.build {
+  margin: -0.7em 0 1.9em;
+  max-width: 44em;
+  font-size: clamp(0.8rem, 2.2vw, 1rem);
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  color: var(--dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
 .again {

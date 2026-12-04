@@ -12,12 +12,17 @@ export const CONFIG = {
   textDeathSkelms: 'The skelms took you.', // second line of the death screen when health ran out
   textDeathOil: 'The oil ran dry.', // and when the lantern guttered out
   textDawn: 'Dawn on the veld.', // the line on the dawn card
+  textLore1: 'On the veld, when the last fire dies, the skelms come.', // three small lines under the tagline on the title
+  textLore2: 'You have one lantern and one night.',
+  textLore3: 'Keep the light.',
+  textVersion: 'version one', // small in a corner of the title
   textOilCan: 'Oil. Walk over it.', // the quiet lines, each once a run, in the intro line's place
+  textPower: 'A power. Walk over it.', // when the first power of a run lands
   textOilLow: 'Oil is running low.',
   textOilDying: 'The lantern is dying.',
   textLampPost: 'A lamp post. Stand by it.',
   textHelp1: 'Skelms burn in your light. Keep them in it.', // the three lines of help on the pause screen
-  textHelp2: 'Oil cans glint amber. Walk over them.',
+  textHelp2: 'Oil cans stand in a column of light. Walk over them.',
   textHelp3: 'Stand by a lamp post to light it.',
   announceShamblers: 'Shamblers. Stooped shades with ember eyes.', // each kind, the first time it appears
   announceRunners: 'Runners. Thin shapes with pale eyes, never alone.',
@@ -87,6 +92,27 @@ export const CONFIG = {
   hollowTitleRadius: 6.5, // how far from the player they drift there
   hollowFleeTime: 3, // seconds after begin during which the title crowd backs away before hunting
 
+  // ---- how they move: nothing glides
+  lurch: 1, // 1 for the motion below (lurch, twitch, stare and rush, lean, flickering eyes, tall ones), 0 for the even glide
+  lurchDepth: 0.5, // a Shambler's speed swings this far either side of its base: 0.5 to 1.5 times
+  lurchPeriod: 1.1, // seconds per swing, each to its own phase
+  twitchAngle: 0.07, // radians a Shambler's head is thrown to the side in a twitch
+  twitchRate: 1.7, // how often: a twitch about every 6.28 / this seconds, a fifth of a second long
+  stareShare: 0.2, // one Shambler in five is a starer
+  stareMinGap: 6, // seconds between its stares, at least
+  stareMaxGap: 10, // and at most
+  stareRange: 12, // it only stares when this close: where it can be seen
+  stareTime: 0.6, // it stops dead for this long, eyes bright
+  stareEyes: 2, // its eyes brighten this many times over while it stares
+  rushSpeed: 1.4, // then it rushes at this multiple of its speed
+  rushTime: 1, // for this long
+  leanClose: 0.24, // radians every kind leans further toward the player at arm's length
+  leanFrom: 9, // metres at which the lean begins
+  eyeFlicker: 0.3, // depth of each pair of eyes' own flicker, as a fraction of their brightness
+  tallShare: 0.0833, // one Shambler in twelve is a tall one
+  tallScale: 1.5, // its size
+  whisperRadius: 12, // skelms this close are counted for the whisper of the horde (sound)
+
   // ---- Runners, from runnerFrom: thin, quick, in packs, and they lunge
   runnerFrom: 60, // seconds into the night
   runnerHealth: 12,
@@ -117,6 +143,10 @@ export const CONFIG = {
   bruteEveryStart: 7, // one Brute per this many spawns at bruteFrom
   bruteEveryEnd: 3, // and per this many by the end of the night
   bruteEmbers: 5, // embers a Brute leaves
+  bruteStepEvery: 0.85, // seconds between a walking Brute's footfalls; its body dips with each
+  bruteStepHear: 10, // a footfall this close is heard
+  bruteRumbleRange: 8, // and this close it is felt: the camera gives a small low rumble
+  bruteRumble: 0.07, // how far the camera moves at a footfall right beside the player
 
   // ---- the Swell, from swellFrom to dawn
   swellFrom: 180,
@@ -196,16 +226,30 @@ export const CONFIG = {
   oilDimTo: 0.55, // to this fraction at zero
   oilLow: 25, // the gauge pulses under this
   oilBeaconBurn: 1.5, // the burn rate inside a lit beacon's light, so nobody stands at one all night
-  oilCanFrom: 20, // the first can, seconds into the night; it lands on screen
-  oilCanEvery: 20, // then one this often
+  oilCanFrom: 15, // the first can, seconds into the night; it lands on screen
+  oilCanEvery: 20, // then one this often: 0:35, 0:55 and so on
   oilCanMax: 3, // never more in the world
   oilCanGain: 40,
-  oilCanColor: '#ffb040',
+  oilCanColor: '#ffe6a0', // white gold: the colour of the can's beam, ring, glint and marker; no skelm wears it
   oilCanBeaconGap: 8, // cans never lie this close to a lit beacon
   itemMinDist: 8, // cans appear at least this far from the player
   itemMaxDist: 14, // and at most this far: the camera shows about ten metres around the figure
   powerMinDist: 10, // pickups likewise
   powerMaxDist: 16,
+  itemSeeMin: 5.5, // one that must be seen lands at least this far from the player (and outside the light)
+  itemSeeMax: 8.5, // and at most this far: on screen on any shape of screen
+  itemTopBar: 110, // pixels at the top of the view the bar covers; nothing is put down under it
+  itemPropGap: 1.5, // nor this close to a prop or a lamp post
+  itemHailTime: 12, // the wide circle around a can or a power not yet learned lasts this long
+  itemHailRing: 3, // and is this far across
+  itemRing: 1.4, // the soft ring on the ground under every item, metres across
+  beams: 1, // 1 for the column of light over every item and the ring under it, 0 for the glint alone
+  beamHeight: 3, // metres tall
+  beamWidth: 0.4, // metres wide at the foot
+  beamTop: 0.25, // its width at the top, as a fraction of the foot
+  beamGain: 1.5, // brightness of its core; above 1 so it blooms
+  beamPulse: 1.7, // how fast it pulses, radians per second
+  beamFog: 0.45, // how much of it the fog takes at the fog's far end: lightly
   markers: 1, // 1 for the dots at the screen edge that point at oil and pickups, 0 for none
   markerOilBelow: 60, // the nearest can is pointed at while the oil is under this
   markerMargin: 30, // pixels a marker keeps from the edge of the screen
@@ -228,21 +272,26 @@ export const CONFIG = {
   powerMax: 2, // never more in the world
   wildfireTime: 12, // Wildfire: the light is wider and the skelms flee for this long
   wildfireScale: 2, // multiplier on the light's radius
-  wildfireColor: '#ffc23a',
+  wildfireColor: '#ff5a1a', // red orange: each power's beam, ring, glint, marker and timer are its own colour
   frostRadius: 14, // Frost: skelms this close freeze
   frostTime: 8, // for this long
-  frostColor: '#bfe4ff',
+  frostColor: '#7fdcff', // cyan
   thunderRadius: 10, // Thunder: skelms this close are thrown back and stunned, Runners die
   thunderThrow: 6, // metres thrown
   thunderThrowTime: 0.4, // over this long
   thunderStun: 5, // seconds stunned
-  thunderColor: '#ffffff',
+  thunderColor: '#c9b8ff', // violet white
   scorchTime: 10, // the dark ring it leaves fades over this long
   willowisp: 1, // 1 for the Will-o'-the-wisp pickup, 0 to leave it out
   decoyTime: 10, // Will-o'-the-wisp: a green light the skelms chase for this long
   decoySpeed: 3, // it drifts away from the player this fast
   decoyBurst: 4, // and burns everything this close when it bursts
-  decoyColor: '#6dff8a',
+  decoyColor: '#8cff7a', // green
+
+  // ---- sound and records
+  sound: 1, // 1 for sound (all of it synthesised, started on the first click, tap or key), 0 for silence
+  soundVolume: 0.7, // the volume slider's first position, 0 to 1
+  records: 1, // 1 to keep the best night in the browser and mark records on the end cards, 0 for neither
 
   // ---- camera
   cameraFov: 50, // vertical field of view in degrees (raised on tall screens)
