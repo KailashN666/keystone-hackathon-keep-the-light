@@ -5,7 +5,8 @@ import { World } from './world.js';
 import { Props } from './props.js';
 import { Grass } from './grass.js';
 import { Player } from './player.js';
-import { BRUTE, Hollow, RUNNER } from './hollow.js';
+import { BRUTE, Hollow, RUNNER, SHAMBLER } from './hollow.js';
+import { MA, Ma } from './ma.js';
 import { Spawner } from './spawner.js';
 import { Particles } from './particles.js';
 import { Pickups } from './pickups.js';
@@ -33,6 +34,8 @@ const FLASH_TIME = 0.4; // seconds the burst of fire of a death lasts
 const BRIGHT_KEY = 'keepthelight.brightness';
 const BRIGHT_MIN = 0.6, BRIGHT_MAX = 1.8;
 const VOLUME_KEY = 'keepthelight.volume';
+const MERCY_KEY = 'keepthelight.mercy';
+const MA_NONE = 0, MA_MET = 1, MA_BURNED = 2, MA_FLED = 3; // how the night went with NightNight Ma
 const _c = new Color();
 const _v = new Vector3();
 const _mark = { x: 0, y: 0 };
@@ -55,6 +58,29 @@ function saveSetting(key, v) {
     window.localStorage.setItem(key, String(v));
   } catch (err) {
     // the choice lasts for this visit only
+  }
+}
+
+// Mercy keeps one small note between nights: how many ended early, and when the last one did.
+// Without storage the note lasts for the visit.
+function loadMercy(out) {
+  try {
+    const o = JSON.parse(window.localStorage.getItem(MERCY_KEY));
+    if (o && Number.isFinite(o.n) && Number.isFinite(o.at)) {
+      out.n = Math.max(0, Math.floor(o.n));
+      out.at = o.at;
+    }
+  } catch (err) {
+    // nothing kept here
+  }
+  return out;
+}
+
+function saveMercy(n, at) {
+  try {
+    window.localStorage.setItem(MERCY_KEY, JSON.stringify({ n, at }));
+  } catch (err) {
+    // it lasts for this visit only
   }
 }
 
@@ -110,6 +136,7 @@ export class Game {
     this.grass = new Grass(this.scene, cfg, this.lightU, this.world.macro, this.width);
     this.player = new Player(this.scene, cfg, this.lightU);
     this.hollow = new Hollow(this.scene, cfg, this.lightU);
+    this.ma = new Ma(this.scene, cfg, this.lightU, this.hollow.eyes.material, this.hollow.eyeRGB);
     this.spawner = new Spawner(cfg);
     this.particles = new Particles(this.scene, cfg, this.lightU);
     this.pickups = new Pickups(this.scene, cfg);
@@ -137,6 +164,7 @@ export class Game {
     this.heard = {
       state: 'title', choosing: false, near: 0, health: cfg.playerHealth, healthMax: cfg.playerHealth, oil: cfg.oilTank,
       oilOn: cfg.oil > 0, phase: -1, night: 0, dawn: 0, pump: Infinity, beacon: Infinity, wisp: -1, wild: 0,
+      ma: false, maDist: Infinity,
     };
 
     this.state = 'title';
@@ -194,6 +222,17 @@ export class Game {
     this.saidLow = false; // each hint is said once a run
     this.saidDying = false;
     this.saidPost = false;
+    this.saidEmber = false; // the loop, taught once a run: the first ember, the bar at half, the first cards
+    this.saidHalf = false;
+    this.cardsShown = false;
+    // NightNight Ma: how the night went with her, and the cloud she brings over the moon (0 to 1, eased)
+    this.maFate = MA_NONE;
+    this.maDark = 0;
+    this.maDarkTarget = 0;
+    // mercy: nights that ended early in this sitting, and when the last one did
+    this.early = loadMercy({ n: 0, at: 0 });
+    this.mercyCleared = false;
+    this.safe = { t: 0, r: 0, b: 0, l: 0 }; // the safe area of the screen in pixels (a phone's notch and home bar)
     // the dawn: one value, 0 night to 1 day, that the sky, the fog, the lights and the post read
     this.dawnT = 0;
     this.dawnShown = 0; // the value last handed to them
@@ -249,6 +288,21 @@ export class Game {
       this.events.emit('step', this.evStep);
       const reach = this.cfg.bruteRumbleRange;
       if (dist < reach) this.rig.rumble(this.cfg.bruteRumble * (1 - dist / reach));
+    };
+    // NightNight Ma: her touch, the Shamblers she sheds, the mist at her hem, the fire of her end
+    this.ma.onTouch = (x, z) => this.playerHit(MA, x, z);
+    this.ma.onShed = (x, z) => {
+      if (this.hollow.count < this.cfg.spawnMax) this.hollow.spawn(x, z, this.player.pos.x, this.player.pos.z, SHAMBLER);
+    };
+    this.ma.onMist = (x, z) => this.particles.mist(x, z);
+    this.ma.onBurst = (x, z, scale) => {
+      this.particles.burst(x, z, scale, false);
+      const f = this.flashCursor;
+      this.flashCursor = (f + 1) % FLASHES;
+      this.flashX[f] = x;
+      this.flashZ[f] = z;
+      this.flashS[f] = scale;
+      this.flashT[f] = FLASH_TIME;
     };
     this.items.onTake = (type, x, z) => this.take(type, x, z);
     this.items.onFirstCan = () => this.say(this.cfg.textOilCan);
@@ -344,7 +398,8 @@ export class Game {
     this.post.setSize(this.width, this.height);
     this.rig.setSize(this.width, this.height);
     this.grass.setWidth(this.width);
-    this.items.setView(this.height);
+    this.hud.safeArea(this.safe);
+    this.items.setView(this.height, this.safe.t + (this.width < 700 ? 16 : 0));
     this.setScale();
   }
 
@@ -357,14 +412,19 @@ export class Game {
       return;
     }
     const dawns = r.dawns > 0 ? ` · ${r.dawns} ${r.dawns === 1 ? 'dawn' : 'dawns'}` : '';
-    this.hud.setRecord(`best night ${clockText(r.time)} · ${r.burned} burned${dawns}`);
+    const ma = r.ma && this.cfg.nightnightMa > 0 ? ' · NightNight Ma burned' : '';
+    this.hud.setRecord(`best night ${clockText(r.time)} · ${r.burned} burned${dawns}${ma}`);
   }
 
   // The night has ended, one way or the other: its numbers on the end card, each record it beat
   // marked, and the build that was taken.
   endCard(which) {
-    const beat = this.cfg.records > 0 ? this.records.note(this.elapsed, this.kills, this.level, which === 'dawn') : null;
-    this.hud.setEnd(which, this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount, beat, this.upgrades.summary());
+    const cfg = this.cfg;
+    const fate = this.maFate;
+    const beat = cfg.records > 0 ? this.records.note(this.elapsed, this.kills, this.level, which === 'dawn', fate === MA_BURNED) : null;
+    // the line about NightNight Ma: burned, fled the dawn, met (she outlived the light) or not met
+    const ma = cfg.nightnightMa <= 0 ? '' : fate === MA_BURNED ? cfg.textMaBurned : fate === MA_FLED ? cfg.textMaFled : fate === MA_MET ? cfg.textMaMet : cfg.textMaNotMet;
+    this.hud.setEnd(which, this.elapsed, this.kills, this.embers, this.level, this.beacons.litCount, beat, this.upgrades.summary(), ma);
     this.showRecord();
   }
 
@@ -412,6 +472,18 @@ export class Game {
     this.saidLow = false;
     this.saidDying = false;
     this.saidPost = false;
+    this.saidEmber = false;
+    this.saidHalf = false;
+    this.cardsShown = false;
+    this.maFate = MA_NONE;
+    this.maDark = 0;
+    this.maDarkTarget = 0;
+    this.ma.reset();
+    this.hud.setBoss(0, false);
+    // mercy, never mentioned: after early deaths in one sitting the next night begins more gently
+    if (this.early.n > 0 && Date.now() - this.early.at > cfg.mercySitting * 1000) this.early.n = 0;
+    this.spawner.mercy = cfg.mercy > 0 && this.early.n >= cfg.mercyDeaths;
+    this.mercyCleared = false;
     // the night again, exactly: every value the dawn touched is computed afresh from the config
     this.dawnT = 0;
     this.dawnClock = 0;
@@ -452,6 +524,8 @@ export class Game {
     this.fleeLeft = this.cfg.hollowFleeTime;
     this.announceAt = this.cfg.announceFirst;
     this.hud.showIntro();
+    this.lineLeft = this.cfg.introHold + 0.1; // the second line of the intro follows the first
+    this.say(this.cfg.textIntro2);
     this.enterPlay();
   }
 
@@ -533,7 +607,7 @@ export class Game {
     const cfg = this.cfg;
     const d = this.dawnT;
     this.dawnShown = d;
-    const moon = lerp(1, cfg.swellMoon, this.swell);
+    const moon = lerp(1, cfg.swellMoon, this.swell) * lerp(1, cfg.maMoon, this.maDark);
     this.world.setNight(moon, lerp(1, cfg.swellMist, this.swell), d);
     applyLightTunables(this.lightU, cfg, this.world.lightDir, moon, d);
     this.post.dawn = d;
@@ -547,6 +621,15 @@ export class Game {
     this.hud.pulseEmbers();
     if (cfg.levels <= 0 || this.state !== 'playing') return; // no cards once the night is over
     this.xp++;
+    // the loop, said once a run: what an ember is, and what the bar under the clock is for
+    if (!this.saidEmber) {
+      this.saidEmber = true;
+      this.say(cfg.textEmber);
+    }
+    if (!this.saidHalf && this.xp * 2 >= this.need) {
+      this.saidHalf = true;
+      this.say(cfg.textHalfBar);
+    }
     while (this.xp >= this.need) {
       this.xp -= this.need;
       this.level++;
@@ -571,7 +654,9 @@ export class Game {
     this.choosing = true;
     this.timeScale = this.timeTarget = cfg.levelTimeScale;
     this.post.desatTarget = cfg.levelDesaturate;
-    this.hud.showCards(this.cardList);
+    // the header names the level being chosen for; the first cards of a run also say what a level is
+    this.hud.showCards(this.cardList, `Level ${this.level - this.pending + 1}. ${cfg.textCards}`, this.cardsShown ? '' : cfg.textCardsSub);
+    this.cardsShown = true;
   }
 
   // By click, tap or 1, 2, 3.
@@ -600,13 +685,17 @@ export class Game {
   playerHit(kind, hx, hz) {
     const cfg = this.cfg;
     const player = this.player;
-    const base = kind === BRUTE ? cfg.bruteContactDamage : kind === RUNNER ? cfg.runnerContactDamage : cfg.hollowContactDamage;
+    const great = kind === MA;
+    const base = great ? cfg.maTouch : kind === BRUTE ? cfg.bruteContactDamage : kind === RUNNER ? cfg.runnerContactDamage : cfg.hollowContactDamage;
     const amount = base * cfg.damageTaken;
     const dead = player.damage(amount);
     // A Brute shoves: along the ground, away from it, over in a moment. The skelms are kept out
     // of the player every step, so the shove can never end inside one.
-    if (kind === BRUTE && !cfg.noShove) player.shove(player.pos.x - hx, player.pos.z - hz, cfg.bruteShove, cfg.bruteShoveTime);
-    this.rig.shake(cfg.cameraShake * (kind === BRUTE ? 1.8 : 1));
+    // NightNight Ma shoves the same way, further: the same slide along the ground.
+    if ((kind === BRUTE || great) && !cfg.noShove) {
+      player.shove(player.pos.x - hx, player.pos.z - hz, great ? cfg.maShove : cfg.bruteShove, great ? cfg.maShoveTime : cfg.bruteShoveTime);
+    }
+    this.rig.shake(cfg.cameraShake * (great ? 2.4 : kind === BRUTE ? 1.8 : 1));
     this.post.hit();
     this.evHit.kind = kind;
     this.evHit.damage = amount;
@@ -699,6 +788,7 @@ export class Game {
       this.frostLeft = time;
       this.frostDisc.position.set(px, 0.05, pz);
       this.frostDisc.scale.setScalar(cfg.frostRadius);
+      if (this.ma.alive && this.ma.dist - cfg.maSkirt < cfg.frostRadius) this.ma.hold = cfg.maFrostHold; // it holds her, briefly
     } else if (type === THUNDER) {
       time = cfg.thunderStun;
       this.post.flash = 1;
@@ -707,6 +797,8 @@ export class Game {
       this.scorchDisc.position.set(px, 0.045, pz);
       this.scorchDisc.scale.setScalar(cfg.thunderRadius);
       this.rig.shake(cfg.cameraShake * 1.5);
+      // it throws her back a little, and never stuns her
+      if (this.ma.alive && this.ma.dist - cfg.maSkirt < cfg.thunderRadius) this.ma.thrown(px, pz, cfg.maThunderThrow, cfg.thunderThrowTime);
     } else if (type === WISP) {
       time = cfg.decoyTime;
       this.decoyLeft = time;
@@ -729,6 +821,11 @@ export class Game {
     this.hollow.mode = 'still';
     this.hollow.decoy = false;
     this.hud.setDeathLine(cause === 'oil' ? cfg.textDeathOil : cfg.textDeathSkelms);
+    if (this.elapsed < cfg.mercyUnder) {
+      this.early.n++;
+      this.early.at = Date.now();
+      saveMercy(this.early.n, this.early.at);
+    }
     this.endCard('dead');
     this.hud.show('dead');
     this.rig.setMode('title');
@@ -749,6 +846,9 @@ export class Game {
     this.hollow.clearBurners();
     this.move.x = 0;
     this.move.z = 0;
+    if (this.ma.alive) this.maFate = MA_FLED; // still walking when the sun came up: it burns her like the rest
+    this.maDarkTarget = 0;
+    this.hud.setBoss(0, false);
     this.endCard('dawn');
     this.rig.setMode('title');
     this.events.emit('dawn', { time: this.elapsed });
@@ -760,6 +860,7 @@ export class Game {
       this.sunFront = cfg.dawnWaveStart;
       this.hud.show('dawning');
     } else {
+      this.sunOnMa(-1e6); // no sunrise to cross the veld: she burns as the card comes
       this.state = 'dawn';
       this.hud.show('dawn');
     }
@@ -778,13 +879,111 @@ export class Game {
     this.sunFront = cfg.dawnWaveStart - cfg.dawnWaveSpeed * this.dawnClock;
     hollow.clearBurners();
     hollow.sunrise(player.pos.x, player.pos.z, east.x, east.z, this.sunFront, 3);
+    this.sunOnMa(this.sunFront);
     hollow.step(dt, this.time, player, lantern);
     // the embers already in the light still fly in; the card's numbers are the night's
     this.pickups.step(dt, this.time, player.pos, lantern.worldPos, this.emberPull(), this.onCollect, this.onTrail);
     if (p < 1) return;
     hollow.sunrise(player.pos.x, player.pos.z, east.x, east.z, -1e6, 0); // none is left standing
+    this.sunOnMa(-1e6);
     this.state = 'dawn';
     this.hud.show('dawn');
+  }
+
+  // The sunrise reaches NightNight Ma: she burns like the rest, and is the sun's, not the player's.
+  sunOnMa(front) {
+    const ma = this.ma;
+    if (!ma.alive) return;
+    const p = this.player.pos, east = this.world.east;
+    if (!ma.sunrise(p.x, p.z, east.x, east.z, front, 6)) return;
+    this.evKill.kind = MA;
+    this.evKill.x = ma.x;
+    this.evKill.z = ma.z;
+    this.events.emit('kill', this.evKill);
+  }
+
+  // NightNight Ma arrives: cloud halves the moon's light, one strike of lightning on the eastern
+  // horizon, and she walks in from the fog in the east. Her health is fixed here, from the
+  // player's level at this moment, and never again.
+  maArrive() {
+    const cfg = this.cfg;
+    const p = this.player.pos, east = this.world.east;
+    this.maFate = MA_MET;
+    this.ma.arrive(p.x + east.x * cfg.maFromDist, p.z + east.z * cfg.maFromDist, p.x, p.z, cfg.maHealth * (1 + cfg.maHealthPerLevel * this.level));
+    this.maDarkTarget = 1;
+    this.world.strike(east);
+    // while she lives the powers come more often
+    this.items.powerGap = cfg.maPowerEvery;
+    this.items.powerAt = Math.min(this.items.powerAt, this.elapsed + cfg.maPowerEvery);
+    this.hud.setBoss(1, true);
+    this.say(cfg.announceMa, true);
+    this.events.emit('phase', { which: 'ma', index: 4 });
+  }
+
+  // One fixed step of NightNight Ma: what burns her, her walk and her touch, and her end. Only
+  // the inner part of the lantern's light reaches her, at the centre rate (Hotter is in that
+  // rate; a Flare's burst is the same light at twice its radius; Wildfire burns her three times
+  // as fast), and the wisps that circle the player, at theirs. Beacons, the light's edge and
+  // patches of fire do nothing to her.
+  maStep(dt) {
+    const cfg = this.cfg;
+    const ma = this.ma, player = this.player, lantern = player.lantern;
+    const skirt = cfg.maSkirt;
+    let dps = 0;
+    const lx = ma.x - lantern.worldPos.x, lz = ma.z - lantern.worldPos.z;
+    if (lantern.lit > 0.5 && Math.sqrt(lx * lx + lz * lz) - skirt < lantern.radius * cfg.maBurnInner) {
+      dps += cfg.lanternDamageCentre * (this.wildLeft > 0 ? cfg.maWildfire : 1);
+    }
+    const wisps = cfg.wisps | 0;
+    const reach = cfg.wispRadius + skirt;
+    for (let k = 0; k < wisps; k++) {
+      const a = this.wispAngle + (k * 6.2832) / wisps;
+      const wx = player.pos.x + Math.cos(a) * cfg.wispOrbit - ma.x, wz = player.pos.z + Math.sin(a) * cfg.wispOrbit - ma.z;
+      if (wx * wx + wz * wz < reach * reach) dps += cfg.lanternDamageEdge;
+    }
+    const gone = ma.step(dt, player, this.timeScale > 0.99, dps);
+    if (this.state !== 'playing') return; // her touch ended the run
+    if (gone) {
+      this.maBurned();
+      return;
+    }
+    // nobody walks through her: the figure is kept out of her body
+    const dx = player.pos.x - ma.x, dz = player.pos.z - ma.z;
+    const d = Math.sqrt(dx * dx + dz * dz), keep = cfg.maReach - 0.25;
+    if (d < keep && d > 1e-4 && player.shoveLeft <= 0) {
+      player.pos.x = ma.x + (dx / d) * keep;
+      player.pos.z = ma.z + (dz / d) * keep;
+    }
+    this.hud.setBoss(ma.hp / ma.hpMax, true);
+  }
+
+  // She burns: every skelm near her burns with her, her embers fly to the player, the light
+  // swells, the moon comes back and the night eases for a while.
+  maBurned() {
+    const cfg = this.cfg;
+    const ma = this.ma, lantern = this.player.lantern;
+    const x = ma.x, z = ma.z;
+    ma.end();
+    this.maFate = MA_BURNED;
+    this.kills++;
+    this.hollow.burnWithin(x, z, cfg.maBurnRadius);
+    const n = Math.max(0, cfg.maEmbers | 0);
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * cfg.maSkirt;
+      this.pickups.drop(x + Math.cos(a) * r, z + Math.sin(a) * r, true);
+    }
+    this.swellLeft = Math.max(this.swellLeft, cfg.maSwellTime);
+    lantern.kick(1.5);
+    this.maDarkTarget = 0;
+    this.spawner.ease = cfg.maSpawnEaseTime;
+    this.items.powerGap = 0;
+    this.post.flash = Math.max(this.post.flash, 0.6);
+    this.rig.shake(cfg.cameraShake * 2);
+    this.hud.setBoss(0, false);
+    this.evKill.kind = MA;
+    this.evKill.x = x;
+    this.evKill.z = z;
+    this.events.emit('kill', this.evKill);
   }
 
   // How far from the light's centre an ember takes flight: the light's own radius and a little
@@ -842,6 +1041,7 @@ export class Game {
       this.hollow.clearBurners();
       this.hollow.step(dt, this.time, player, lantern);
     }
+    if (this.ma.dying > 0) this.ma.fade(dt);
     this.particles.step(dt, this.time, player.pos, lantern.worldPos, lantern.lit > 0.5, player.vx, player.vz, lantern.radius);
   }
 
@@ -852,6 +1052,20 @@ export class Game {
     this.elapsed += dt;
     const t = this.elapsed;
     this.phases(t);
+    // NightNight Ma arrives maLead seconds before dawn. A clock that jumps past that second
+    // (the debug panel's "to dawn") jumps past her.
+    if (cfg.nightnightMa > 0 && this.maFate === MA_NONE) {
+      const at = cfg.nightLength - cfg.maLead;
+      if (t >= at && t < at + 1) this.maArrive();
+    }
+    if (!this.mercyCleared && t >= cfg.mercyClear) {
+      // a night that gets this far forgets the early deaths
+      this.mercyCleared = true;
+      if (this.early.n > 0) {
+        this.early.n = 0;
+        saveMercy(0, Date.now());
+      }
+    }
 
     this.rig.getBasis(this.input.forward, this.input.right);
     this.input.getMove(this.move, this.camera, player.pos, this.width, this.height);
@@ -897,7 +1111,9 @@ export class Game {
     }
     const flaring = this.flareLeft > 0;
     if (flaring) this.flareLeft -= dt;
-    lantern.scale = oilScale * (this.swellLeft > 0 ? cfg.streakSwell : 1) * (this.wildLeft > 0 ? cfg.wildfireScale : flaring ? 2 : 1);
+    // with NightNight Ma close the light itself draws in
+    const cowed = this.ma.alive && this.ma.dist < cfg.maDimRange ? cfg.maDim : 1;
+    lantern.scale = oilScale * cowed * (this.swellLeft > 0 ? cfg.streakSwell : 1) * (this.wildLeft > 0 ? cfg.wildfireScale : flaring ? 2 : 1);
     lantern.bright = oilScale;
     lantern.hot = flaring;
 
@@ -967,6 +1183,10 @@ export class Game {
       hollow.burnWithin(player.pos.x, player.pos.z, cfg.secondWindRadius);
     }
     if (this.state !== 'playing') return; // the last touch ended the run
+    if (this.ma.alive) {
+      this.maStep(dt);
+      if (this.state !== 'playing') return; // and so did hers
+    }
 
     this.pickups.step(dt, this.time, player.pos, lantern.worldPos, this.emberPull(), this.onCollect, this.onTrail);
     this.items.step(dt, t, player, lantern.radius, this.camera, cfg.beacons > 0 ? this.beacons : null);
@@ -1008,6 +1228,7 @@ export class Game {
     lantern.update(sdt, this.simClock);
     syncLantern(this.lightU, lantern, cfg);
     this.hollow.update(this.simClock, cfg.lanternRadius * lantern.scale);
+    this.ma.update(this.simClock, cfg.lanternRadius * lantern.scale, player.pos);
     this.world.update(dt, this.clock, this.camera.position, player.pos);
     this.grass.update(this.simClock, player.pos);
     this.props.update(dt, player.pos);
@@ -1015,6 +1236,10 @@ export class Game {
     let night = this.dawnT !== this.dawnShown;
     if (Math.abs(this.swellTarget - this.swell) > 0.002) {
       this.swell = damp(this.swell, this.swellTarget, 0.6, dt);
+      night = true;
+    }
+    if (Math.abs(this.maDarkTarget - this.maDark) > 0.002) {
+      this.maDark = damp(this.maDark, this.maDarkTarget, 1.2, dt);
       night = true;
     }
     if (night) this.applyNight();
@@ -1062,6 +1287,8 @@ export class Game {
       h.wisp = -1;
     }
     h.wild = live && this.wildLeft > 0 ? clamp(this.wildLeft / Math.max(0.1, cfg.wildfireTime), 0, 1) : 0;
+    h.ma = live && this.ma.alive;
+    h.maDist = this.ma.alive ? this.ma.dist : Infinity;
     this.sound.update(dt, h);
   }
 
@@ -1086,8 +1313,10 @@ export class Game {
       nx = (_v.x / l) * 1000;
       ny = (_v.y / l) * 1000;
     }
-    const bx = Math.max(0.1, 1 - (2 * m) / w);
-    const by = ny > 0 ? Math.max(0.1, 1 - (2 * (m + 44)) / h) : Math.max(0.1, 1 - (2 * m) / h);
+    // the box sits inside the safe area too: a phone's notch and home bar take none of it
+    const safe = this.safe;
+    const bx = Math.max(0.1, 1 - (2 * (m + (nx > 0 ? safe.r : safe.l))) / w);
+    const by = ny > 0 ? Math.max(0.1, 1 - (2 * (m + (w < 700 ? 84 : 44) + safe.t)) / h) : Math.max(0.1, 1 - (2 * (m + safe.b)) / h);
     const k = Math.min(1, bx / Math.max(1e-6, Math.abs(nx)), by / Math.max(1e-6, Math.abs(ny)));
     _mark.x = (nx * k * 0.5 + 0.5) * w;
     _mark.y = (-ny * k * 0.5 + 0.5) * h;
@@ -1224,6 +1453,7 @@ export class Game {
     this.grass.applyTunables();
     this.player.applyTunables();
     this.hollow.applyTunables();
+    this.ma.applyTunables();
     this.particles.applyTunables();
     this.items.applyTunables();
     this.hud.showOil(this.cfg.oil > 0);

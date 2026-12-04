@@ -64,6 +64,9 @@ uniform float uIgniteGlow;
 uniform vec3 uFireHot;
 uniform vec3 uFireCool;
 uniform vec3 uFrostColor;
+#ifdef SEE_THROUGH
+uniform vec3 uCut;
+#endif
 ${MOON_PARS}
 ${LANTERN_PARS}
 varying vec3 vWorldPos;
@@ -86,6 +89,17 @@ float fnoise(vec3 x) {
     f.z);
 }
 void main() {
+#ifdef SEE_THROUGH
+  // NightNight Ma stands taller than the camera hangs: where she is between it and the figure,
+  // every other pixel of her is left out, so the figure is still seen through her
+  vec3 toFig = uCut - cameraPosition;
+  float figDist = length(toFig);
+  vec3 figDir = toFig / max(figDist, 0.001);
+  vec3 rel = vWorldPos - cameraPosition;
+  float along = dot(rel, figDir);
+  float aside = length(rel - figDir * along);
+  if (along < figDist - 0.6 && aside < 1.8 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 0.5) discard;
+#endif
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(cameraPosition - vWorldPos);
   float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
@@ -191,6 +205,62 @@ export function buildHollowBody() {
   for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + bendZ(p.getY(i)));
   geo.computeVertexNormals();
   return geo;
+}
+
+// NightNight Ma's body: the same shade built to be seen at four times the size, with more sides
+// and, in place of the ragged hem that hovers, a wide skirt that spreads over the ground. Its
+// lowest edge sits a little above the body's own zero and is ragged outward, never downward.
+export function buildMaBody() {
+  const profile = [
+    [0.62, 0.012], [0.53, 0.03], [0.44, 0.08], [0.36, 0.2], [0.31, 0.45], [0.3, 0.75], [0.31, 1.15], [0.33, 1.5], [0.36, 1.78],
+    [0.3, 1.98], [0.17, 2.08], [0.11, 2.14],
+  ];
+  const body = new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), 18);
+  const pos = body.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y > 0.1) continue;
+    const x = pos.getX(i), z = pos.getZ(i);
+    const a = Math.atan2(z, x);
+    const j = Math.sin(a * 7 + 1) * 0.5 + Math.sin(a * 4) * 0.5; // ragged, the same every build
+    const k = 1 + j * 0.16 * (1 - y / 0.1);
+    pos.setX(i, x * k);
+    pos.setZ(i, z * k);
+  }
+  const head = new SphereGeometry(0.17, 12, 8);
+  head.scale(1, 1.08, 1);
+  head.translate(0, HEAD.y, 0.12);
+  const parts = [tagHand(body, () => 0), tagHand(head, () => 0)];
+  for (const side of [-1, 1]) {
+    parts.push(tagHand(limb(0.05, 0.032, side * 0.33, 1.82, 0.04, side * 0.3, 0.78, 0.16), (y) => smoothstep(1.35, 0.8, y)));
+    const hand = new SphereGeometry(0.055, 6, 5);
+    hand.scale(0.8, 1.3, 0.8);
+    hand.translate(side * 0.3, 0.74, 0.17);
+    parts.push(tagHand(hand, () => 1));
+  }
+  const geo = mergeGeometries(parts);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + bendZ(p.getY(i)));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Her nine eyes, at different heights down her face and chest: x, y and z on the body's surface
+// in the body's own space, and each one's size as a share of the largest.
+export const MA_EYES = [
+  [-0.065, 2.13, 0.575, 0.6], [0.065, 2.13, 0.575, 0.6], [0, 2.215, 0.565, 0.45], [-0.125, 2.05, 0.525, 0.5], [0.12, 2.04, 0.525, 0.55],
+  [0.1, 1.9, 0.545, 0.8], [-0.14, 1.74, 0.49, 1], [0.05, 1.58, 0.43, 0.9], [-0.07, 1.38, 0.36, 0.7],
+];
+
+// Her material: the skelms' shader with a faint violet rim in place of the moon's cold one and,
+// with maCut on, an opening where she stands between the camera and the figure.
+export function createMaMaterial(cfg, lightU) {
+  const mat = createBodyMaterial(cfg, lightU);
+  mat.uniforms.uRimColor.value.set(cfg.maRimColor);
+  mat.uniforms.uRimStrength.value = cfg.maRim;
+  mat.uniforms.uCut = { value: new Vector3(0, -1000, 0) };
+  if (cfg.maCut > 0) mat.defines = { SEE_THROUGH: '' };
+  return mat;
 }
 
 // Two tiny spheres on the face; emissive, so bloom gives them a small halo.

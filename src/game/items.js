@@ -160,6 +160,7 @@ export class Items {
     this.dirty = true;
     this.oilAt = 0;
     this.powerAt = 0;
+    this.powerGap = 0; // seconds between powers when the game wants them more often than powerEvery; 0 for powerEvery
 
     const body = new CylinderGeometry(0.16, 0.18, 0.34, 8);
     body.translate(0, 0.17, 0);
@@ -214,9 +215,10 @@ export class Items {
     }
   }
 
-  // The height of the view in pixels: the strip the top bar covers, in clip space.
-  setView(height) {
-    this.top = Math.max(0, Math.min(0.8, 1 - (2 * this.cfg.itemTopBar) / Math.max(1, height)));
+  // The height of the view in pixels: the strip the top bar covers, in clip space. pad is what
+  // a phone adds to it: the notch, and a bar laid out in rows.
+  setView(height, pad = 0) {
+    this.top = Math.max(0, Math.min(0.8, 1 - (2 * (this.cfg.itemTopBar + pad)) / Math.max(1, height)));
   }
 
   reset() {
@@ -224,6 +226,7 @@ export class Items {
     this.hail.fill(0);
     this.oilAt = this.cfg.oilCanFrom;
     this.powerAt = this.cfg.powerFrom;
+    this.powerGap = 0;
     this.oilTaken = false;
     this.powerTaken = false;
     this.saidCan = false;
@@ -303,8 +306,9 @@ export class Items {
       }
     }
     if (cfg.powers > 0 && elapsed >= this.powerAt) {
+      const every = this.powerGap > 0 ? this.powerGap : cfg.powerEvery;
       if (this.countOf(false) >= cfg.powerMax) {
-        this.powerAt += cfg.powerEvery;
+        this.powerAt += every;
       } else {
         const teach = !this.powerTaken;
         const kinds = cfg.willowisp > 0 ? 4 : 3;
@@ -312,7 +316,7 @@ export class Items {
         if (slot < 0) {
           this.powerAt = elapsed + 1;
         } else {
-          this.powerAt += cfg.powerEvery;
+          this.powerAt += every;
           if (teach) this.hail[slot] = cfg.itemHailTime;
           if (!this.saidPower) {
             this.saidPower = true;

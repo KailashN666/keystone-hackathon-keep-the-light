@@ -1,9 +1,9 @@
 // Every overlay is HTML over the canvas: the title with its lore, the best night and the
 // version, the top bar (health, oil, the clock, the level, embers, beacons, skelms burned), the
 // intro line and the lines that follow it, the timer of a power, the dots at the screen edge that
-// point at oil and pickups, the upgrade cards, pause with its help and the brightness and volume
-// sliders, death and dawn with the records beaten and the build taken. Everything here runs on
-// real time.
+// point at oil and pickups, the upgrade cards under their header, NightNight Ma's health bar,
+// pause with its help and the brightness and volume sliders, death and dawn with the records
+// beaten, the line about her and the build taken. Everything here runs on real time.
 function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -81,7 +81,13 @@ export class Hud {
     this.levelFill = el('div', 'level-fill');
     levelBar.append(this.levelFill);
     level.append(this.levelNum, levelBar);
-    mid.append(this.clock, level);
+    // NightNight Ma's health, dark red, under the clock and the level while she lives
+    this.boss = el('div', 'boss off');
+    const bossBar = el('div', 'boss-bar');
+    this.bossFill = el('div', 'boss-fill');
+    bossBar.append(this.bossFill);
+    this.boss.append(el('span', 'boss-name', 'NightNight Ma'), bossBar);
+    mid.append(this.clock, level, this.boss);
     // Right: embers, beacons, skelms burned, each an icon, a label and a number.
     const stats = el('div', 'stats');
     const counter = (name, label) => {
@@ -127,8 +133,15 @@ export class Hud {
     this.announceEl = el('p', 'intro announce', '');
     this.root.append(this.intro, this.announceEl);
 
-    // The three upgrade cards of a level up.
+    // The three upgrade cards of a level up, under a header that names the level; the first
+    // cards of a run carry one more line, which says what a level is.
     this.cards = el('div', 'cards hidden');
+    this.cardsTitle = el('p', 'cards-title', '');
+    this.cardsSub = el('p', 'cards-sub hidden', '');
+    const cardsHead = el('div', 'cards-head');
+    cardsHead.append(this.cardsTitle, this.cardsSub);
+    const cardsRow = el('div', 'cards-row');
+    this.cards.append(cardsHead, cardsRow);
     this.cardEls = [];
     for (let i = 0; i < 3; i++) {
       const card = el('button', 'card');
@@ -143,7 +156,7 @@ export class Hud {
         e.stopPropagation();
         if (this.onPick) this.onPick(i);
       });
-      this.cards.append(card);
+      cardsRow.append(card);
       this.cardEls.push({ card, name, line, rank });
     }
     this.root.append(this.cards);
@@ -163,7 +176,10 @@ export class Hud {
     head.append(el('h1', 'game-title', title), el('p', 'tagline', cfg.textTagline), lore);
     const foot = el('div', 'title-foot');
     this.recordEl = el('p', 'record hidden', '');
-    foot.append(el('p', 'cue', 'click or tap to begin'), el('p', 'cue-sub', 'arrows or hold the mouse to walk'), this.recordEl);
+    // three small lines of how it works, under the controls
+    const how = el('div', 'how');
+    how.append(el('p', 'how-line', cfg.textHow1), el('p', 'how-line', cfg.textHow2), el('p', 'how-line', cfg.textHow3));
+    foot.append(el('p', 'cue', 'click or tap to begin'), el('p', 'cue-sub', 'arrows or hold the mouse to walk'), how, this.recordEl);
     const corner = this.settings();
     corner.classList.add('settings-corner');
     this.titleEl.append(head, foot, corner, el('p', 'version', cfg.textVersion));
@@ -177,17 +193,22 @@ export class Hud {
     this.deadEl = this.overlay('dead');
     this.deadStats = el('div', 'end-stats');
     this.deadBuild = el('p', 'build hidden', '');
+    this.deadMa = el('p', 'end-ma hidden', '');
     this.deadLine = el('p', 'tagline', cfg.textDeathSkelms);
     this.deadAgain = el('button', 'again', 'again');
     this.deadAgain.type = 'button';
-    this.deadEl.append(el('h2', 'heading', 'The light went out'), this.deadLine, this.deadStats, this.deadBuild, this.deadAgain);
+    this.deadEl.append(el('h2', 'heading', 'The light went out'), this.deadLine, this.deadStats, this.deadMa, this.deadBuild, this.deadAgain);
 
     this.dawnEl = this.overlay('dawn');
     this.dawnStats = el('div', 'end-stats');
     this.dawnBuild = el('p', 'build hidden', '');
+    this.dawnMa = el('p', 'end-ma hidden', '');
     this.dawnAgain = el('button', 'again', 'again');
     this.dawnAgain.type = 'button';
-    this.dawnEl.append(el('h2', 'heading', 'You kept the light'), el('p', 'tagline', cfg.textDawn), this.dawnStats, this.dawnBuild, this.dawnAgain);
+    this.dawnEl.append(el('h2', 'heading', 'You kept the light'), el('p', 'tagline', cfg.textDawn), this.dawnStats, this.dawnMa, this.dawnBuild, this.dawnAgain);
+    // an element whose four paddings are the safe area insets, so the game can read them (safeArea)
+    this.probe = el('div', 'safe-probe');
+    this.root.append(this.probe);
 
     this.onBegin = null;
     this.onResume = null;
@@ -226,6 +247,8 @@ export class Hud {
     this.lastLevelFrac = -1;
     this.lastPower = -1;
     this.powerLabel = '';
+    this.lastBoss = -1;
+    this.bossOn = false;
     this.show('title');
   }
 
@@ -407,6 +430,40 @@ export class Hud {
     replay(this.embersStat.el, 'pulse');
   }
 
+  // NightNight Ma's health bar: what is left of her (0 to 1), shown while she lives.
+  setBoss(frac, on) {
+    const show = !!on;
+    if (show !== this.bossOn) {
+      this.bossOn = show;
+      this.boss.classList.toggle('off', !show);
+    }
+    if (!show) return;
+    const f = Math.ceil(Math.max(0, Math.min(1, frac)) * 200) / 200;
+    if (f === this.lastBoss) return;
+    this.lastBoss = f;
+    this.bossFill.style.transform = `scaleX(${f})`;
+  }
+
+  // The safe area of the screen in pixels, written into out as t, r, b, l: on a phone the notch
+  // and the home bar. Zero where the browser has none or will not say.
+  safeArea(out) {
+    let t = 0, r = 0, b = 0, l = 0;
+    try {
+      const cs = window.getComputedStyle(this.probe);
+      t = parseFloat(cs.paddingTop) || 0;
+      r = parseFloat(cs.paddingRight) || 0;
+      b = parseFloat(cs.paddingBottom) || 0;
+      l = parseFloat(cs.paddingLeft) || 0;
+    } catch (err) {
+      // no insets to be had
+    }
+    out.t = t;
+    out.r = r;
+    out.b = b;
+    out.l = l;
+    return out;
+  }
+
   // The timer bar of the power in use: its name, what is left of it (0 to 1) and its colour.
   setPower(name, frac, color) {
     const f = frac <= 0 ? 0 : Math.ceil(frac * 100) / 100;
@@ -464,8 +521,12 @@ export class Hud {
     }
   }
 
-  // Up to three cards: { name, line, rank, max } each.
-  showCards(list) {
+  // Up to three cards: { name, line, rank, max } each, under a header ("Level 2. Choose one.")
+  // and, when there is one, a line under it.
+  showCards(list, head, sub) {
+    this.cardsTitle.textContent = head || '';
+    this.cardsSub.textContent = sub || '';
+    this.cardsSub.classList.toggle('hidden', !sub);
     for (let i = 0; i < 3; i++) {
       const c = this.cardEls[i];
       const d = list[i];
@@ -489,8 +550,9 @@ export class Hud {
   }
 
   // The numbers of an end card ('dead' or 'dawn'). beat says which records the night beat
-  // (time, burned, level), each marked "new best"; build is the upgrades taken, as one line.
-  setEnd(which, seconds, kills, embers, level, beacons, beat, build) {
+  // (time, burned, level), each marked "new best"; build is the upgrades taken, as one line; ma
+  // is the line about NightNight Ma, empty when there is none.
+  setEnd(which, seconds, kills, embers, level, beacons, beat, build, ma) {
     const dead = which === 'dead';
     const b = beat || {};
     (dead ? this.deadStats : this.dawnStats).replaceChildren(
@@ -500,5 +562,8 @@ export class Hud {
     const line = dead ? this.deadBuild : this.dawnBuild;
     line.textContent = build || '';
     line.classList.toggle('hidden', !build);
+    const maLine = dead ? this.deadMa : this.dawnMa;
+    maLine.textContent = ma || '';
+    maLine.classList.toggle('hidden', !ma);
   }
 }

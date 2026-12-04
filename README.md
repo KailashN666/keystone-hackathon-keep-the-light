@@ -2,7 +2,7 @@
 
 ![A lone figure holds a lantern on the veld at night, ember eyes crowding the edge of its light](docs/screenshot.png)
 
-*A screenshot dropped at `docs/screenshot.png` shows here.*
+Play it now at https://keep-the-light-kai.netlify.app, in a browser on a laptop or a phone. Sound on.
 
 Keep the last lantern lit through one night on the veld. Escape the skelms. You are a lone figure
 on the Karoo after dark, and the skelms, shadow things with ember eyes, pour out of the night
@@ -13,13 +13,18 @@ there.
 
 ## How to play
 
+- **Make your light burn the skelms.** There is no aiming and no attack button: whatever stands
+  in the lantern's light burns. Walk the light into them and keep them in it.
+- **Do not get cornered.** They come from every side and every touch hurts. Keep moving, keep a
+  way out open, and never let them close a ring around you.
 - **Walk** with the arrow keys or WASD, or hold the mouse button or a finger anywhere and the
   figure walks toward it.
-- **No aiming, no attack button.** The lantern burns whatever enters its light.
 - **Begin** with a click, a tap, Enter or Space. After a night, "again", Enter or Space starts another.
 - **Choose a card** on a level up by click or tap, or with 1, 2 or 3.
-- **Pause** with Space, Escape or the small button at the top right. **M** mutes the sound.
+- **Pause** with Space, Escape or the button at the top right. **M** mutes the sound.
 - **Brightness and volume** are two sliders on the title and pause screens.
+- **On a phone** it plays upright or on its side: hold a finger where you want to go. The bar,
+  the cards and the sliders are sized for a thumb.
 
 **The light.** Whatever stands in the lantern's light burns, and burns faster near the centre than
 at the edge. The light reaches about 4 m. It is the only weapon there is: walk it into them and
@@ -32,8 +37,9 @@ gold light with a ring on the ground: walk over it. The first lands in view at 0
 at the nearest can.
 
 **Embers and levels.** A skelm that burns away leaves an ember, and the light pulls embers in to
-you. Enough of them make a level: the night slows to a crawl and three cards come up. Choose one.
-Each level costs more embers than the last.
+you. Embers fill the bar under the clock, and a full bar is a level: the night slows to a crawl
+and three cards come up. Choose one. Every level is one choice, each costs more embers than the
+last, and the more you burn the faster they come.
 
 **Beacons.** Old lamp posts stand here and there on the veld. Stand by a dark one for two seconds
 and it is lit for the rest of the night. A lit post burns the skelms that come near it, but your
@@ -43,8 +49,8 @@ oil burns faster in its light, so it is a place to fight from, not to wait at.
 once; there is nothing to carry. The first appears in view at 0:40, then one every 45 seconds. A
 dot at the edge of the screen, in the power's colour, points at one that is out of view.
 
-**The dawn.** The night lasts five minutes. Then the sun comes up over the veld and burns whatever
-is left.
+**The dawn.** The night lasts five minutes. Something waits at 4:00 that the night has been
+building toward. Then the sun comes up over the veld and burns whatever is left.
 
 ## The skelms
 
@@ -53,8 +59,8 @@ black, with eyes that glow, and when the light takes one, fire climbs it from th
 hands. The game names each kind as it first arrives.
 
 - **Shamblers**, from the start: stooped shades with ember eyes.
-- **Runners**, from 1:00: thin shapes with pale eyes, never alone.
-- **Brutes**, from 2:00: broad and hunched, eyes like coals.
+- **Runners**, from 1:20: thin shapes with pale eyes, never alone.
+- **Brutes**, from 2:20: broad and hunched, eyes like coals.
 - **The Swell**, at 3:00: the night thickens.
 
 What each of them does is yours to find out.
@@ -90,10 +96,12 @@ the skelms in the light, and Vigour on a card is the only healing. What runs out
 
 ## Sound
 
-Everything you hear is synthesised in the browser as you play: the wind, the whisper of the horde,
-heard before it is seen, the lantern, the burning, a heartbeat when health is low, and the dawn. It
-starts on your first click, tap or key. M mutes it, and the volume slider sits beside the
-brightness slider.
+Everything you hear is synthesised in the browser as you play. The night itself is quiet: a low
+wind, a drone under it, insects, a windpump creaking when one is near. What happens is loud, and
+each thing has a sound of its own: a skelm catching fire, a touch, a Runner's shriek, a Brute's
+footfall, the bell of a level, every power, a lamp post catching. The skelms close by are heard
+as a low murmur before they are seen, and a heartbeat comes in when health is low. It starts on
+your first click, tap or key. M mutes it, and the volume slider sits beside the brightness slider.
 
 ## Records
 
@@ -113,6 +121,6 @@ build uses Node 24.
 
 Built with three.js and Vite; no assets, everything is generated in code, the sound included.
 
-Made for the Keystone team hackathon, 4 December 2026. Version one.
+Made in one day for the Keystone team hackathon, 4 December 2026: started at 08:30, finished at 15:30 SAST, about 7 hours. Version one.
 
 Author: Kailash Nagasar (Kai).

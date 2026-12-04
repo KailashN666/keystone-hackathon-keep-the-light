@@ -48,6 +48,20 @@ body {
   display: none !important;
 }
 
+/* nothing to see: its four paddings are the insets of the safe area (a notch, a home bar), read
+   by the game so that the edge markers stay inside them */
+.safe-probe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* top bar: health over oil, the clock to dawn and the level, embers, beacons and skelms burned */
 .hud-top {
   position: absolute;
@@ -76,8 +90,8 @@ body {
 /* the line that tells a new player what to do, in the lower third */
 .intro {
   position: absolute;
-  left: 24px;
-  right: 24px;
+  left: calc(24px + env(safe-area-inset-left));
+  right: calc(24px + env(safe-area-inset-right));
   bottom: 26%;
   margin: 0;
   text-align: center;
@@ -192,10 +206,58 @@ body {
 }
 
 .mid {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
+}
+
+/* the great skelm's health while she lives: her name over a dark red bar, under the clock and
+   the level. It hangs below them and takes no room in the bar, so nothing moves when she comes. */
+.boss {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.boss.off {
+  display: none;
+}
+
+.boss-name {
+  font-size: 0.7rem;
+  line-height: 1.2;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #d4544a;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+.boss-bar {
+  width: min(46vw, 320px);
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(40, 4, 6, 0.7);
+  border: 1px solid rgba(176, 38, 32, 0.55);
+  overflow: hidden;
+}
+
+.boss-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, #5a0a0c, #a31c18);
+  box-shadow: 0 0 10px rgba(163, 28, 24, 0.6);
+  transition: transform 0.2s ease-out;
 }
 
 /* the level bar under the clock */
@@ -325,10 +387,10 @@ body {
   100% { transform: scale(1); }
 }
 
-/* the timer of the power in use */
+/* the timer of the power in use: under the top bar, low enough to clear her bar */
 .power {
   position: absolute;
-  top: calc(74px + env(safe-area-inset-top));
+  top: calc(100px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -336,6 +398,11 @@ body {
   align-items: center;
   gap: 5px;
   transition: opacity 0.25s ease;
+}
+
+/* where the browser can tell that she is not there, the timer sits where it always sat */
+.hud:has(.boss.off) .power {
+  top: calc(74px + env(safe-area-inset-top));
 }
 
 .power.off {
@@ -377,15 +444,46 @@ body {
   100% { opacity: 0; }
 }
 
-/* the three upgrade cards of a level up */
+/* a level up: a header that says what this is, and under it the three upgrade cards */
 .cards {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 3.2vh, 28px);
+  padding: calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+}
+
+.cards-head {
+  max-width: 44em;
+  text-align: center;
+}
+
+.cards-title {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: clamp(1.3rem, 3.4vw, 2rem);
+  letter-spacing: 0.1em;
+  color: #f6e7c8;
+  text-shadow: 0 0 18px rgba(255, 170, 80, 0.3), 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+.cards-sub {
+  margin: 0.5em 0 0;
+  font-size: clamp(0.82rem, 2vw, 1rem);
+  letter-spacing: 0.08em;
+  color: rgba(239, 230, 214, 0.8);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+.cards-row {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: clamp(10px, 2.4vw, 26px);
-  padding: 18px;
+  max-width: 100%;
 }
 
 .cards.show {
@@ -451,40 +549,7 @@ body {
   color: var(--warm);
 }
 
-@media (max-width: 700px) {
-  /* a narrow screen keeps the icons and drops the words beside them */
-  .gauge-label,
-  .stat-label {
-    display: none;
-  }
-}
-
-@media (max-width: 640px) {
-  /* a phone's top bar: narrower gauges, smaller figures */
-  .bar {
-    width: 18vw;
-  }
-
-  .level-bar {
-    width: 18vw;
-  }
-
-  .stats {
-    font-size: 0.72rem;
-    padding-right: 46px;
-  }
-
-  .cards {
-    flex-direction: column;
-  }
-
-  .card {
-    width: min(86vw, 340px);
-    min-height: 0;
-    padding: 1em 1em 0.9em;
-    gap: 0.4em;
-  }
-}
+/* (what a phone changes is one section at the end of this file) */
 
 .pause-btn {
   position: absolute;
@@ -511,7 +576,7 @@ body {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 24px;
+  padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
   pointer-events: auto;
 }
 
@@ -694,6 +759,26 @@ body {
   color: rgba(255, 190, 110, 0.8);
 }
 
+/* how it works: three small plain lines under the controls; on a window too narrow for them
+   they wrap before they reach the sliders in the corner */
+.how {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35em;
+  margin-top: 1.3em;
+}
+
+.how-line {
+  margin: 0;
+  max-width: max(280px, calc(100vw - 440px));
+  font-size: clamp(0.74rem, 1.9vw, 0.9rem);
+  line-height: 1.3;
+  letter-spacing: 0.05em;
+  color: rgba(239, 230, 214, 0.68);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
 /* the best night played in this browser, under the cue */
 .record {
   margin: 1.2em 0 0;
@@ -764,6 +849,16 @@ body {
   text-transform: uppercase;
   color: #ffd27a;
   text-shadow: 0 0 12px rgba(255, 190, 90, 0.7);
+}
+
+/* what became of the great skelm, one line between the numbers and the build */
+.end-ma {
+  margin: -0.9em 0 1.9em;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: clamp(0.85rem, 2.3vw, 1.05rem);
+  letter-spacing: 0.1em;
+  color: #e0a08c;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
 /* the upgrades taken, one line under the numbers */
@@ -837,4 +932,599 @@ body {
   border: 1px solid #444;
   font: inherit;
   padding: 1px 3px;
+}
+
+/* the sound board of ?debug: a button a sound, and under them a count for every event */
+.debug-head {
+  margin: 8px 0 4px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fd0a8;
+}
+
+.board {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+
+.debug .board-btn {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 3px 6px;
+  border: 1px solid #3d5247;
+  border-radius: 3px;
+  background: #14201a;
+  color: #dff0e2;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.debug .board-btn:hover {
+  background: #213a2c;
+}
+
+.debug .board-btn:active {
+  background: #3c6a4c;
+}
+
+.debug .board-counts {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  color: #a9c4ad;
+}
+
+/* ------------------------------------------------------------------------------------------
+   The phone. Three parts: what every small screen gets (narrower than 700 px, or lower than
+   500 px, which is a phone on its side), then what only an upright one gets, then what only one
+   on its side gets. Whatever a thumb must find is thumb sized, and nothing sits under a notch or
+   a home bar: the insets of the safe area are added wherever something meets an edge.
+   ------------------------------------------------------------------------------------------ */
+@media (max-width: 700px), (max-height: 500px) {
+  /* the top bar: larger icons, taller bars, the icons without the words beside them */
+  .hud-top {
+    top: calc(8px + env(safe-area-inset-top));
+    left: calc(10px + env(safe-area-inset-left));
+    right: calc(10px + env(safe-area-inset-right));
+    gap: 6px 10px;
+  }
+
+  .gauge-label,
+  .stat-label {
+    display: none;
+  }
+
+  .icon,
+  .icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .bar {
+    height: 13px;
+    border-radius: 7px;
+  }
+
+  .level-num {
+    font-size: 0.86rem;
+  }
+
+  .level-bar {
+    width: min(20vw, 150px);
+    height: 6px;
+    border-radius: 3px;
+  }
+
+  .clock {
+    font-size: clamp(1.3rem, 5.6vw, 1.6rem);
+  }
+
+  .stats {
+    gap: 0.2em 1em;
+    padding-right: 58px;
+    font-size: 0.95rem;
+  }
+
+  .boss-name {
+    font-size: 0.74rem;
+  }
+
+  .boss-bar {
+    height: 10px;
+    border-radius: 5px;
+  }
+
+  .pause-btn {
+    top: -2px;
+    width: 48px;
+    height: 48px;
+    font-size: 0.95rem;
+  }
+
+  .power {
+    top: calc(96px + env(safe-area-inset-top));
+  }
+
+  .hud:has(.boss.off) .power {
+    top: calc(66px + env(safe-area-inset-top));
+  }
+
+  .power-name {
+    font-size: 0.82rem;
+  }
+
+  .power-bar {
+    width: min(56vw, 240px);
+    height: 7px;
+    border-radius: 4px;
+  }
+
+  .marker-dot {
+    left: -11px;
+    top: -11px;
+    width: 22px;
+    height: 22px;
+  }
+
+  /* the lines: wrapped, inside the safe area */
+  .intro {
+    left: calc(16px + env(safe-area-inset-left));
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(24% + env(safe-area-inset-bottom));
+    font-size: clamp(1.05rem, 4.4vw, 1.4rem);
+    line-height: 1.35;
+    letter-spacing: 0.05em;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+
+  /* the cards: stacked, each a big button as wide as the screen, over a dimmed frame */
+  .cards {
+    gap: 10px;
+    padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+    background: rgba(5, 6, 14, 0.55);
+  }
+
+  .cards-title {
+    font-size: clamp(1.15rem, 5vw, 1.5rem);
+  }
+
+  .cards-sub {
+    margin-top: 0.35em;
+    font-size: 0.86rem;
+  }
+
+  .cards-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+    max-width: 560px;
+  }
+
+  .card {
+    width: 100%;
+    min-height: 92px;
+    padding: 12px 16px;
+    gap: 0.35em;
+    border-radius: 12px;
+    touch-action: manipulation;
+  }
+
+  .card-key {
+    display: none;
+  }
+
+  .card-name {
+    font-size: 1.15rem;
+  }
+
+  .card-line {
+    font-size: 0.88rem;
+    line-height: 1.35;
+  }
+
+  .card-rank {
+    font-size: 0.68rem;
+  }
+
+  /* the overlays keep clear of the notch and the home bar */
+  .overlay {
+    padding: calc(16px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+  }
+
+  /* the title: its last lines stand clear of the two sliders and the version in the corners */
+  .overlay-title {
+    padding-top: calc(clamp(20px, 7vh, 64px) + env(safe-area-inset-top));
+    padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  }
+
+  .how-line {
+    max-width: none;
+  }
+
+  /* an end card taller than the screen scrolls instead of losing its ends */
+  .overlay-dead,
+  .overlay-dawn {
+    justify-content: flex-start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .overlay-dead > :first-child,
+  .overlay-dawn > :first-child {
+    margin-top: auto;
+  }
+
+  .overlay-dead > :last-child,
+  .overlay-dawn > :last-child {
+    margin-bottom: auto;
+  }
+
+  .heading {
+    font-size: clamp(1.7rem, 8vw, 3rem);
+  }
+
+  .end-stats {
+    gap: 12px 22px;
+    margin: 1.3em 0;
+  }
+
+  .end-value {
+    font-size: clamp(1.5rem, 7vw, 2.2rem);
+  }
+
+  .end-label {
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+  }
+
+  .end-ma {
+    margin: -0.4em 0 1.3em;
+  }
+
+  .build {
+    margin: -0.4em 0 1.3em;
+  }
+
+  .again {
+    min-height: 52px;
+    padding: 0.8em 2.6em;
+    touch-action: manipulation;
+  }
+
+  /* the two sliders under a finger: a tall strip to touch and a thumb to match */
+  .settings {
+    gap: 0 1.6em;
+    margin-top: 1.2em;
+  }
+
+  .bright {
+    gap: 0.7em;
+    font-size: 0.95rem;
+  }
+
+  .bright-label {
+    min-width: 5.2em;
+  }
+
+  .bright-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: min(46vw, 220px);
+    height: 44px;
+    background: transparent;
+  }
+
+  .bright-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .bright-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    margin-top: -10px;
+    border: 0;
+    border-radius: 50%;
+    background: #e8a84a;
+    box-shadow: 0 0 10px rgba(232, 168, 74, 0.6), 0 1px 4px rgba(0, 0, 0, 0.8);
+  }
+
+  .bright-range::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .bright-range::-moz-range-progress {
+    height: 6px;
+    border-radius: 3px;
+    background: #e8a84a;
+  }
+
+  .bright-range::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 50%;
+    background: #e8a84a;
+    box-shadow: 0 0 10px rgba(232, 168, 74, 0.6), 0 1px 4px rgba(0, 0, 0, 0.8);
+  }
+
+  .settings-corner {
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    gap: 0;
+    opacity: 0.9;
+  }
+
+  .settings-corner .bright {
+    font-size: 0.8rem;
+  }
+
+  .settings-corner .bright-label {
+    min-width: 0;
+  }
+
+  .settings-corner .bright-range {
+    width: 124px;
+    height: 38px;
+  }
+}
+
+@media (max-width: 700px) and (orientation: portrait) {
+  /* upright: the top bar in rows. Health and oil, the clock and the pause button; then the
+     level right across the screen; then the three counts. Her bar hangs under all of it. */
+  .hud-top {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .mid {
+    display: contents;
+  }
+
+  .gauges {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .gauge .bar {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+
+  .clock {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .level {
+    grid-column: 1 / -1;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .level-bar {
+    width: 62vw;
+    max-width: 420px;
+  }
+
+  .stats {
+    grid-column: 1 / -1;
+    justify-content: center;
+    gap: 0 1.5em;
+    padding-right: 0;
+    font-size: 1rem;
+  }
+
+  .boss-bar {
+    width: 68vw;
+    max-width: 460px;
+  }
+
+  .pause-btn {
+    top: 0;
+  }
+
+  .power {
+    top: calc(146px + env(safe-area-inset-top));
+  }
+
+  .hud:has(.boss.off) .power {
+    top: calc(114px + env(safe-area-inset-top));
+  }
+
+  .game-title {
+    font-size: clamp(1.9rem, 8.4vw, 3.6rem);
+  }
+
+  .lore {
+    margin-top: 1.1em;
+  }
+
+  .how {
+    margin-top: 1em;
+  }
+
+  .record {
+    margin-top: 0.9em;
+  }
+
+  /* ?debug on a phone: a drawer along the bottom instead of a column over the play */
+  .debug {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: 42%;
+    border-radius: 6px 6px 0 0;
+  }
+}
+
+@media (max-width: 700px) and (orientation: portrait) and (max-height: 600px) {
+  /* a small upright screen: the lore gives way to the lines that say what to do */
+  .lore {
+    display: none;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  /* on its side every overlay is short of height. The title packs its lines, and the two
+     sliders lie in a row along the bottom edge. */
+  .overlay-title {
+    padding-top: calc(12px + env(safe-area-inset-top));
+    padding-bottom: calc(54px + env(safe-area-inset-bottom));
+  }
+
+  .game-title {
+    font-size: clamp(1.7rem, 13vh, 3.4rem);
+  }
+
+  .tagline {
+    margin-top: 0.5em;
+    font-size: 0.9rem;
+  }
+
+  .lore {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.1em 1.2em;
+    margin-top: 0.6em;
+  }
+
+  .lore-line {
+    font-size: 0.78rem;
+  }
+
+  .cue {
+    font-size: 1rem;
+  }
+
+  .cue-sub {
+    margin-top: 0.35em;
+    font-size: 0.8rem;
+  }
+
+  .how {
+    gap: 0.15em;
+    margin-top: 0.5em;
+  }
+
+  .how-line {
+    font-size: 0.74rem;
+  }
+
+  .record {
+    margin-top: 0.5em;
+  }
+
+  .settings-corner {
+    flex-direction: row;
+    align-items: center;
+    gap: 0 1.1em;
+  }
+
+  /* pause and the end cards */
+  .heading {
+    font-size: clamp(1.5rem, 11vh, 2.6rem);
+  }
+
+  .help {
+    gap: 0.3em;
+    margin-top: 0.8em;
+  }
+
+  .help-line {
+    font-size: 0.86rem;
+  }
+
+  .settings {
+    margin-top: 0.6em;
+  }
+
+  .end-stats {
+    gap: 8px 26px;
+    margin: 0.8em 0;
+  }
+
+  .end-value {
+    font-size: clamp(1.3rem, 9vh, 2rem);
+  }
+
+  .end-ma {
+    margin: -0.3em 0 0.8em;
+  }
+
+  .build {
+    margin: -0.2em 0 0.9em;
+  }
+
+  .again {
+    min-height: 46px;
+    padding: 0.55em 2.4em;
+  }
+
+  /* the cards: three strips, a name and what it does side by side */
+  .cards {
+    gap: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .cards-title {
+    font-size: 1.1rem;
+  }
+
+  .cards-sub {
+    margin-top: 0.15em;
+    font-size: 0.8rem;
+  }
+
+  .cards-row {
+    gap: 7px;
+    max-width: 680px;
+  }
+
+  .card {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 14px;
+    min-height: 60px;
+    padding: 8px 16px;
+    text-align: left;
+  }
+
+  .card-name {
+    flex: 0 0 8.2em;
+    font-size: 1.05rem;
+  }
+
+  .card-line {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.84rem;
+    line-height: 1.3;
+  }
+
+  .card-rank {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+@media (max-height: 340px) and (orientation: landscape) {
+  /* the smallest phones on their side: the lore gives way here too */
+  .lore {
+    display: none;
+  }
 }

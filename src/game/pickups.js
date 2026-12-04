@@ -36,11 +36,12 @@ export class Pickups {
     this.material.uniforms.uScale.value = pxPerMetre;
   }
 
-  drop(x, z) {
+  // flying: the ember takes flight at once, wherever the light is (NightNight Ma's embers).
+  drop(x, z, flying) {
     const i = this.cursor;
     this.cursor = i + 1 === this.capacity ? 0 : i + 1;
     if (this.state[i] === FREE) this.count++;
-    this.state[i] = RESTING;
+    this.state[i] = flying ? PULLED : RESTING;
     this.x[i] = x;
     this.z[i] = z;
     this.phase[i] = Math.random() * 6.283;

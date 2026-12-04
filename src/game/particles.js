@@ -210,6 +210,15 @@ export class Particles {
     this.embers.emit(x, y, z, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.6, 0.06 + Math.random() * 0.05, 0.4 + Math.random() * 0.6);
   }
 
+  // A wisp of pale mist low on the ground, at NightNight Ma's hem: it curls up and sinks again.
+  mist(x, z) {
+    this.shards.emit(
+      x, 0.1 + Math.random() * 0.5, z,
+      (Math.random() - 0.5) * 0.6, 0.7 + Math.random() * 0.6, (Math.random() - 0.5) * 0.6,
+      0.8 + Math.random() * 0.7, 0.12 + Math.random() * 0.12, 0.1 + Math.random() * 0.25
+    );
+  }
+
   // A spark left behind by an ember flying to the player.
   trail(x, y, z) {
     this.embers.emit(x, y, z, 0, 0.3, 0, 0.3 + Math.random() * 0.15, 0.09, 0.9);

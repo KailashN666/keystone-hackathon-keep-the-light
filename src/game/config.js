@@ -8,7 +8,8 @@ export const CONFIG = {
 
   // ---- the words the player reads (the code calls the Skelms hollow)
   textTagline: 'Keep the last lantern lit through one night on the veld. Escape the skelms.',
-  textIntro: 'Hold to walk. Keep the lantern lit until dawn.',
+  textIntro: 'Hold to walk. Make your light burn the skelms.', // the two lines a new player reads on begin, one after the other
+  textIntro2: 'Don\'t get cornered. Keep the lantern lit until dawn.',
   textDeathSkelms: 'The skelms took you.', // second line of the death screen when health ran out
   textDeathOil: 'The oil ran dry.', // and when the lantern guttered out
   textDawn: 'Dawn on the veld.', // the line on the dawn card
@@ -21,13 +22,26 @@ export const CONFIG = {
   textOilLow: 'Oil is running low.',
   textOilDying: 'The lantern is dying.',
   textLampPost: 'A lamp post. Stand by it.',
-  textHelp1: 'Skelms burn in your light. Keep them in it.', // the three lines of help on the pause screen
+  textEmber: 'Embers. Burn skelms, gather embers, grow stronger.', // the loop, taught once a run: on the first ember collected
+  textHalfBar: 'A full bar is a level.', // when the level bar first passes half
+  textCards: 'Choose one.', // the header over the cards, after the level: "Level 2. Choose one."
+  textCardsSub: 'Every level, one choice. Burn more, level faster.', // under it, on the first cards of a run
+  textHow1: 'Skelms burn in your light. Don\'t let them corner you.', // three small lines of how it works, under the controls on the title
+  textHow2: 'Embers level you up: one choice each level.',
+  textHow3: 'Oil keeps the light. Survive until dawn.',
+  textHelp1: 'Skelms burn in your light. Don\'t get cornered: keep them in it.', // the three lines of help on the pause screen
   textHelp2: 'Oil cans stand in a column of light. Walk over them.',
   textHelp3: 'Stand by a lamp post to light it.',
   announceShamblers: 'Shamblers. Stooped shades with ember eyes.', // each kind, the first time it appears
   announceRunners: 'Runners. Thin shapes with pale eyes, never alone.',
   announceBrutes: 'Brutes. Broad and hunched, eyes like coals.',
   announceSwell: 'The Swell.',
+  announceMa: 'NightNight Ma. Taller than the windpumps, and too many eyes.',
+  textMaBurned: 'NightNight Ma: burned', // the line about her on the end cards
+  textMaFled: 'NightNight Ma: fled the dawn', // she was still walking when the sun came up
+  textMaMet: 'NightNight Ma: met', // she was still walking when the light went out
+  textMaNotMet: 'NightNight Ma: not met',
+  introHold: 4.8, // seconds the first intro line takes, fade in and out; the second follows it
   announceHold: 3.5, // seconds an announcement is held
   announceFirst: 5.2, // seconds into the night for the first one, after the intro line has gone
   announceAgain: 1, // and after Again, which has no intro line
@@ -67,7 +81,7 @@ export const CONFIG = {
   grassLanternTip: 1.5, // and at its tip
 
   // ---- the Skelms (hollow in the code). The Shambler is the base kind.
-  hollowHealth: 32,
+  hollowHealth: 30,
   hollowSpeed: 2.2,
   hollowDrift: 0.45, // weight of the random wander mixed into the chase direction
   hollowWanderRate: 2.5, // how fast the wander angle changes (radians per second, random walk)
@@ -114,24 +128,24 @@ export const CONFIG = {
   whisperRadius: 12, // skelms this close are counted for the whisper of the horde (sound)
 
   // ---- Runners, from runnerFrom: thin, quick, in packs, and they lunge
-  runnerFrom: 60, // seconds into the night
+  runnerFrom: 80, // seconds into the night: 1:20
   runnerHealth: 12,
   runnerSpeed: 3.4,
   runnerLungeEvery: 3, // seconds between lunges
   runnerLungeRange: 14, // only when this close to the player
   runnerLungeTime: 1.2, // seconds a lunge lasts
-  runnerLungeSpeed: 6.5, // straight at where the player was when it began
+  runnerLungeSpeed: 6, // straight at where the player was when it began
   runnerScaleXZ: 0.7,
   runnerScaleY: 1.1,
   runnerEyeColor: '#ffd9a0',
-  runnerContactDamage: 5,
+  runnerContactDamage: 4,
   runnerContactCooldown: 0.6,
   runnerPackSize: 4, // spawned together
-  runnerPackChance: 0.143, // the chance that one spawn is a pack, from runnerFrom: one in seven
-  runnerPackChanceSwell: 0.2, // and from the Swell: one in five
+  runnerPackChance: 0.111, // the chance that one spawn is a pack, from runnerFrom: one in nine
+  runnerPackChanceSwell: 0.167, // and from the Swell: one in six
 
   // ---- Brutes, from bruteFrom: slow, heavy, and they shove
-  bruteFrom: 120,
+  bruteFrom: 140, // 2:20
   bruteHealth: 180,
   bruteSpeed: 1.6,
   bruteScale: 1.8,
@@ -154,11 +168,57 @@ export const CONFIG = {
   swellMist: 1.5, // multiplier on the mist opacity
   swellMoon: 0.6, // multiplier on the moon light (cloud)
 
+  // ---- NightNight Ma: one great skelm that the night has been building toward
+  nightnightMa: 1, // 1 for her, 0 for a night without her
+  maLead: 60, // she arrives this many seconds before dawn: 4:00 of a five minute night
+  maFromDist: 24, // metres east of the player, in the fog, where she appears
+  maSpeed: 1.2, // she walks toward the player this fast
+  maScale: 4, // the skelm body at this many times its size
+  maHealth: 900, // her health, times
+  maHealthPerLevel: 0.08, // one plus this for every level the player has when she arrives (read once, then)
+  maSkirt: 2.2, // metres from her centre her skirt spreads: light or flame must reach it to burn her
+  maBurnInner: 0.5, // only this share of the lantern's radius, from its centre, burns her, at the centre rate
+  maWildfire: 3, // Wildfire burns her this many times as fast
+  maFrostHold: 4, // Frost holds her still this long
+  maThunderThrow: 3, // Thunder throws her back this far, and never stuns her
+  maDim: 0.7, // the lantern's radius is scaled by this
+  maDimRange: 10, // while she is this close
+  maShedEvery: 4, // seconds between the Shamblers she sheds from her hem (within spawnMax)
+  maTouch: 25, // damage of her touch
+  maReach: 2, // metres from her centre at which she touches
+  maShove: 4, // metres her touch shoves the player
+  maShoveTime: 0.35, // over this long
+  maTouchCooldown: 2, // seconds before she can touch again
+  maPowerEvery: 25, // while she lives a power lands this often instead of powerEvery
+  maMoon: 0.5, // the moon light is scaled by this for the fight
+  maBurnRadius: 25, // on her death every skelm this close burns
+  maEmbers: 120, // and this many embers fly to the player
+  maSwellTime: 2, // the light swells for this long (by streakSwell)
+  maSpawnEase: 0.5, // and the spawn rate is scaled by this
+  maSpawnEaseTime: 20, // for this long
+  maDissolveTime: 1.6, // seconds she takes to burn away
+  maEyeRadius: 0.16, // radius of the largest of her nine eyes, metres; they wear the Brute's red
+  maRimColor: '#8a5cff', // a faint violet rim
+  maRim: 0.55, // how much of it shows
+  maShadow: 7, // metres across, the soft disc under her
+  maMist: 26, // mist particles a second at her hem
+  maCut: 1, // 1 to open her body where it stands between the camera and the figure, 0 to leave it whole
+
+  // ---- mercy: hidden, for a player who keeps dying early. Nothing ever says so.
+  mercy: 1, // 1 for the easing below, 0 for none
+  mercyDeaths: 2, // after this many deaths
+  mercyUnder: 90, // each under this many seconds, in one sitting
+  mercyGrace: 40, // the next night's grace lasts this long instead of spawnGraceTime
+  mercySlow: 0.75, // and it spawns at this share of the rate
+  mercyMinute: 60, // for this long
+  mercyClear: 180, // all of it forgotten once a night reaches this
+  mercySitting: 1800, // seconds after the last early death at which they are forgotten anyway
+
   // ---- spawning
   spawnGraceTime: 20, // the first seconds of the night spawn at the grace rate
   spawnGraceRate: 0.4, // per second during the grace
-  spawnRateStart: 1.5, // per second at 0:00 on the main curve
-  spawnRateEnd: 8, // per second at the end of the night, linear in between
+  spawnRateStart: 1.2, // per second at 0:00 on the main curve
+  spawnRateEnd: 7, // per second at the end of the night, linear in between
   spawnMax: 350, // never more alive than this
   spawnRadius: 24, // first try distance from the player; pushed out until off screen
   spawnRadiusStep: 5, // added per retry
@@ -290,7 +350,36 @@ export const CONFIG = {
 
   // ---- sound and records
   sound: 1, // 1 for sound (all of it synthesised, started on the first click, tap or key), 0 for silence
-  soundVolume: 0.7, // the volume slider's first position, 0 to 1
+  soundVolume: 0.8, // the volume slider's first position, 0 to 1
+  // the mix: each layer's peak level before the master, 1 is full scale. The beds are quiet and
+  // the events are loud. Live in ?debug, where the sound board plays each one at these levels.
+  mix: {
+    wind: 0.1, // the bed: wind; never above a sixth whatever is written here
+    drone: 0.16, // the two low sines
+    insects: 0.1, // chirps
+    pump: 0.2, // the windpump's creak, within 20 m
+    whisper: 0.25, // the murmur of skelms within 12 m; never above a quarter
+    lantern: 0.22, // the clicks of the flame
+    whoosh: 0.6, // a can of oil poured in, a kill streak
+    burn: 0.55, // a skelm catching fire: fsst, pop
+    kill: 0.5, // a skelm burnt away: a soft thump
+    hit: 0.9, // the player touched: a thud
+    heart: 0.8, // the heartbeat under 30 health
+    shriek: 0.75, // a Runner's lunge
+    step: 0.7, // a Brute's footfall within 10 m
+    shove: 1, // a Brute's shove
+    bell: 0.6, // a level
+    wildfire: 0.6, // its roar
+    frost: 0.45, // three high bell notes
+    thunder: 1, // the crack and the boom
+    wisp: 0.25, // the hum that follows the Will-o'-the-wisp
+    beacon: 0.5, // a lamp lit: clink and hum
+    phase: 0.45, // distant shrieks, the distant drum
+    horn: 0.6, // NightNight Ma's horn
+    dawn: 0.35, // the chord the drone resolves into
+    birds: 0.25, // at dawn
+    death: 0.5, // one low tone
+  },
   records: 1, // 1 to keep the best night in the browser and mark records on the end cards, 0 for neither
 
   // ---- camera

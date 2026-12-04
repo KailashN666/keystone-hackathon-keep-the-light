@@ -436,8 +436,13 @@ export class World {
     }
   }
 
-  strike() {
+  // A flash of dry lightning: somewhere on the horizon, or toward dir (a flat unit vector).
+  strike(dir) {
     this.flash = 1;
+    if (dir) {
+      this.skyMat.uniforms.uLightningDir.value.set(dir.x, 0, dir.z);
+      return;
+    }
     const a = Math.random() * Math.PI * 2;
     this.skyMat.uniforms.uLightningDir.value.set(Math.sin(a), 0, Math.cos(a));
   }

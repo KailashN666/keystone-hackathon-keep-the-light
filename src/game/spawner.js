@@ -14,24 +14,29 @@ export class Spawner {
     this.acc = 0;
     this.n = 0; // spawns so far this run
     this.lastBrute = 0; // the spawn number of the last Brute
+    this.mercy = false; // set by the game for a night that begins more gently (mercy*)
+    this.ease = 0; // seconds the rate is still eased (after NightNight Ma has burned)
   }
 
   reset() {
     this.acc = 0;
     this.n = 0;
     this.lastBrute = 0;
+    this.ease = 0;
   }
 
   // Spawns per second at this point of the night: a low grace rate for the first seconds, so the
   // first minute teaches instead of kills, then linear from start to end, times the Swell.
   rate(elapsed) {
     const cfg = this.cfg;
-    if (elapsed < cfg.spawnGraceTime) return cfg.spawnGraceRate;
-    const r = lerp(cfg.spawnRateStart, cfg.spawnRateEnd, clamp(elapsed / cfg.nightLength, 0, 1));
+    const slow = (this.mercy && elapsed < cfg.mercyMinute ? cfg.mercySlow : 1) * (this.ease > 0 ? cfg.maSpawnEase : 1);
+    if (elapsed < (this.mercy ? cfg.mercyGrace : cfg.spawnGraceTime)) return cfg.spawnGraceRate * slow;
+    const r = lerp(cfg.spawnRateStart, cfg.spawnRateEnd, clamp(elapsed / cfg.nightLength, 0, 1)) * slow;
     return elapsed >= cfg.swellFrom ? r * cfg.swellRate : r;
   }
 
   step(dt, elapsed, camera, player, hollow) {
+    if (this.ease > 0) this.ease -= dt;
     this.acc += this.rate(elapsed) * dt;
     while (this.acc >= 1) {
       this.acc -= 1;
